@@ -42,15 +42,17 @@ jobs:
           pio run -e noanylag-vu-s3zero
           pio run -e noanylag-vu-s3zero -t buildfs
 
-            - name: Prepare Web Flasher bundle
+      - name: Prepare Web Flasher bundle
         run: |
-          mkdir -p site
+          mkdir -p site/esp-web-tools
+          npm install esp-web-tools@10
+          cp -r node_modules/esp-web-tools/dist/web/* site/esp-web-tools/
           cp webflasher/index.html site/
           cp webflasher/manifest.json site/
           cp .pio/build/noanylag-vu-s3zero/firmware.factory.bin site/
           cp .pio/build/noanylag-vu-s3zero/littlefs.bin site/
-          curl -L https://unpkg.com -o site/install-button.js
 
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./site
