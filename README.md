@@ -102,7 +102,7 @@
 
 <div align="center">
 
-### 👉 <a href="https://github.io">Открыть онлайн-прошивальщик NoanyLag Stereo VU-Meter</a>
+### 👉 <a href="https://img.shields.io/badge/⚡_Прошить_из_браузера-Web_Flasher-0078D4?style=for-the-badge" alt="Web Flasher">Открыть онлайн-прошивальщик NoanyLag Stereo VU-Meter</a>
 
 
 </div>
