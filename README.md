@@ -5,14 +5,14 @@
 **Автономный высокоточный стерео-индикатор уровня аудиосигнала на базе микроконтроллера Waveshare ESP32-S3-Zero**
 
 <p align="center">
-  <a href="https://github.io">
-    <img src="https://shields.io⚡_Прошить_из_браузера-Web_Flasher-0078D4?style=for-the-badge" alt="Web Flasher">
+  <a href="https://noanylag.github.io/Stereo-VU-Meter/">
+    <img src="https://img.shields.io/badge/⚡_Прошить_из_браузера-Web_Flasher-0078D4?style=for-the-badge" alt="Web Flasher">
   </a>
-  <a href="https://github.com">
-    <img src="https://shields.io" alt="Build Status">
+  <a href="https://https://github.com">
+    <img src="https://img.shields.io/github/actions/workflow/status/noanylag/Stereo-VU-Meter/deploy-flasher.yml?style=for-the-badge&label=Build&logo=github" alt="Build Status">
   </a>
   <a href="https://platformio.org">
-    <img src="https://shields.io" alt="Platform">
+    <img src="https://img.shields.io/badge/Platform-ESP32--S3%20%7C%20PlatformIO-orange?style=for-the-badge&logo=platformio" alt="Platform">
   </a>
 </p>
 
