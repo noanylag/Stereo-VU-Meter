@@ -6,3 +6,13 @@
 .vscode/launch.json
 .vscode/ipch
 compile_commands.json
+# Служебные папки среды разработки (обязательно)
+
+temp
+# Черновики и вспомогательные файлы (если не хотите выкладывать их в репозиторий)
+Мастер-промт.txt
+logo.html
+logo2.html
+Аналоговый VU-метр звукового сигнала - Google Search.pdf
+ESP32-S3-Zero-Specifications.pdf
+
