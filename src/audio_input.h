@@ -7,7 +7,9 @@ public:
   void begin();
   void setMode(InputSourceMode mode);
   void setForceZero(bool mute); // Плавный возврат стрелок в ноль при Standby/Mute
+  bool isMuted() const { return _forceZero; }
   void update();                // Вызывается в главном цикле
+
 
   float levelL() const { return _vuLevel[0]; } // 0.0 .. 1.0 (с баллистикой VU)
   float levelR() const { return _vuLevel[1]; }

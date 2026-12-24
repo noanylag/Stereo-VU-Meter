@@ -3,14 +3,17 @@
 #include "display_mgr.h"
 #include "audio_input.h"
 #include "vu_renderer.h"
-#include "audio_input.h"
 #include <WiFi.h>
+
+#include <DNSServer.h>
 #include <WebServer.h>
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 
 namespace {
+DNSServer dnsServer;
 WebServer server(80);
+
 File uploadFile;
 String uploadTargetDir;
 size_t expectedUploadSize = 0;
@@ -74,6 +77,11 @@ button.sec{background:#3a6ea5}
 <input type="range" id="gain" min="20" max="300" step="5" value="100" oninput="liveGain()">
 <label>Время спада стрелки (Fade Speed): <b id="fadelbl" style="color:#5dade2">280 мс</b></label>
 <input type="range" id="fade" min="80" max="800" step="10" value="280" oninput="liveGain()">
+<label>Дежурный 1-й сегмент дорожек в тишине</label>
+<select id="baridle" onchange="liveGain()">
+  <option value="1">Включен (горит 1-й сегмент)</option>
+  <option value="0">Выключен (полностью гаснет)</option>
+</select>
 <div style="margin-top:8px;font-size:12px;color:#aaa">Живой уровень сигнала (калибровка):</div>
 <div style="background:#111;border:1px solid #333;border-radius:4px;padding:4px;margin-top:4px">
   <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
@@ -85,8 +93,9 @@ button.sec{background:#3a6ea5}
     <div style="flex:1;height:10px;background:#222;border-radius:3px;overflow:hidden"><div id="barR" style="height:100%;width:0%;background:linear-gradient(90deg,#2ecc71 0%,#f1c40f 75%,#e74c3c 90%);transition:width 0.08s"></div></div>
   </div>
 </div>
-<button class="sec" onclick="saveCfg()">Сохранить настройки</button>
+<button style="background:#238636" onclick="saveCfg()">✔ Применить и сохранить настройки</button>
 </div>
+
 
 <div class="card">
 <b>2. Загрузка подложек (.rgb565 LE)</b>
@@ -135,7 +144,8 @@ button.sec{background:#3a6ea5}
 <div id="cfgstat" style="margin-top:6px;font-size:12px;font-weight:bold;"></div>
 </div>
 
-<button onclick="fetch('/reboot').then(()=>alert('Перезагрузка...'))">Сохранить и перезагрузить</button>
+<button onclick="saveAndReboot()">Сохранить всё и перезагрузить</button>
+
 
 
 
@@ -152,7 +162,9 @@ async function loadState(){
   document.getElementById('inmode').value = d.inmode;
   document.getElementById('gain').value = Math.round((d.gain || 1.0) * 100);
   document.getElementById('fade').value = d.fade || 280;
+  document.getElementById('baridle').value = (d.baridle === false) ? 0 : 1;
   updateGainLabel();
+
   const fl = document.getElementById('flist'); fl.innerHTML = '';
 
    d.files.forEach(f=>{
@@ -204,10 +216,11 @@ function liveGain(){
     const g = (parseInt(document.getElementById('gain').value, 10) / 100).toFixed(2);
     const m = document.getElementById('inmode').value;
     const f = document.getElementById('fade').value;
-    fetch(`/api/live?gain=${g}&inmode=${m}&fade=${f}`);
+    const bi = document.getElementById('baridle').value;
+    fetch(`/api/live?gain=${g}&inmode=${m}&fade=${f}&baridle=${bi}`);
   }, 60);
 }
-async function saveCfg(){
+async function saveCfg(silent = false){
   const p = new URLSearchParams({
     disp: document.getElementById('disp').value,
     i2s32: document.getElementById('i2s32').value,
@@ -216,12 +229,18 @@ async function saveCfg(){
     stby: document.getElementById('stby').value,
     inmode: document.getElementById('inmode').value,
     gain: (parseInt(document.getElementById('gain').value, 10) / 100).toFixed(2),
-    fade: document.getElementById('fade').value
+    fade: document.getElementById('fade').value,
+    baridle: document.getElementById('baridle').value
   });
-
   await fetch('/api/save?' + p.toString());
-  alert('Настройки сохранены');
+  if (!silent) alert('Настройки сохранены в память!');
 }
+async function saveAndReboot(){
+  await saveCfg(true);
+  await fetch('/reboot');
+  alert('Все настройки сохранены. Перезагрузка...');
+}
+
 setInterval(async ()=>{
   try{
     const r = await fetch('/api/lvl');
@@ -337,11 +356,19 @@ void startWebSetupPortal() {
     gfx->println("192.168.4.1");
   }
 
+  dnsServer.start(53, "*", IPAddress(192, 168, 4, 1));
+
   server.on("/", HTTP_GET, []() {
-    server.send_P(200, "text/html", INDEX_HTML);
+    server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
+  });
+  server.onNotFound([]() {
+    server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/", true);
+    server.send(302, "text/plain", "");
   });
 
+
   g_audio.begin();
+  g_renderer.begin();
 
   server.on("/api/state", HTTP_GET, []() {
     JsonDocument doc;
@@ -354,7 +381,11 @@ void startWebSetupPortal() {
     doc["stby"] = g_settings.stbyPolarity;
     doc["inmode"] = g_settings.inputMode;
     doc["gain"] = g_settings.gainTrim;
+    doc["fade"] = g_settings.fadeSpeedMs;
+    doc["baridle"] = g_settings.barIdleDot;
+
     JsonArray files = doc["files"].to<JsonArray>();
+
     appendFiles("/skins/round", files);
     appendFiles("/skins/stereo", files);
     appendFiles("/skins/bars", files);
@@ -373,14 +404,20 @@ void startWebSetupPortal() {
       g_settings.inputMode = server.arg("inmode").toInt();
       g_audio.setMode(static_cast<InputSourceMode>(g_settings.inputMode));
     }
-    if (server.hasArg("gain"))   g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 3.0f);
+    if (server.hasArg("gain"))    g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 3.0f);
+    if (server.hasArg("fade"))    g_settings.fadeSpeedMs  = constrain(server.arg("fade").toInt(), 80, 800);
+    if (server.hasArg("baridle")) g_settings.barIdleDot   = server.arg("baridle").toInt() != 0;
     saveSettings();
     server.send(200, "text/plain", "OK");
   });
 
   server.on("/api/live", HTTP_GET, []() {
-    if (server.hasArg("gain")) g_settings.gainTrim = constrain(server.arg("gain").toFloat(), 0.2f, 3.0f);
+    if (server.hasArg("gain"))    g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 3.0f);
+    if (server.hasArg("fade"))    g_settings.fadeSpeedMs  = constrain(server.arg("fade").toInt(), 80, 800);
+    if (server.hasArg("baridle")) g_settings.barIdleDot   = server.arg("baridle").toInt() != 0;
     if (server.hasArg("inmode")) {
+
+
       uint8_t m = server.arg("inmode").toInt();
       if (m != g_settings.inputMode) {
         g_settings.inputMode = m;
@@ -514,12 +551,15 @@ void startWebSetupPortal() {
   server.on("/api/btn", HTTP_GET, []() {
     String cmd = server.arg("cmd");
     String msg = "OK";
-    if (cmd == "mode") {
-      g_settings.viewMode = (g_settings.viewMode == VIEW_ANALOG_NEEDLE) ? VIEW_SEGMENT_BARS : VIEW_ANALOG_NEEDLE;
-      g_renderer.scanSkins();
-      g_renderer.applyCurrentMode();
-      msg = (g_settings.viewMode == VIEW_ANALOG_NEEDLE) ? "Режим: Стрелки" : "Режим: Дорожки";
-    } else if (cmd == "skin") {
+          if (cmd == "mode") {
+        g_settings.viewMode = (g_settings.viewMode + 1) % VIEW_MODE_COUNT;
+        g_renderer.scanSkins();
+        g_renderer.applyCurrentMode();
+        const char* modeNames[] = {"Стрелки", "Дорожки", "Магический глаз"};
+        msg = String("Режим: ") + modeNames[g_settings.viewMode];
+      }
+
+	else if (cmd == "skin") {
       g_renderer.scanSkins();
       g_renderer.nextSkin();
       msg = "Переключён следующий скин";
@@ -549,18 +589,18 @@ void startWebSetupPortal() {
   server.collectHeaders(headerKeys, 1);
   server.begin();
 
-  uint32_t lastPreviewMs = 0;
-  bool previewActive = false;
-  while (true) {
-    g_audio.update();
-    server.handleClient();
-    if (server.uri() == "/api/btn" || server.uri() == "/api/savecfg") previewActive = true;
-    if (previewActive && (millis() - lastPreviewMs >= 16)) {
-      lastPreviewMs = millis();
-      g_renderer.render(g_audio.levelL(), g_audio.levelR(), g_audio.peakL(), g_audio.peakR());
+    uint32_t lastPreviewMs = 0;
+    bool previewActive = false;
+    while (true) {
+      dnsServer.processNextRequest();
+      server.handleClient();
+      g_audio.update();
+      if (server.uri() == "/api/btn" || server.uri() == "/api/savecfg") previewActive = true;
+      if (previewActive && (millis() - lastPreviewMs >= 40)) {
+        lastPreviewMs = millis();
+        g_renderer.render(g_audio.levelL(), g_audio.levelR(), g_audio.peakL(), g_audio.peakR());
+      }
+      delay(1);
     }
-    delay(2);
-  }
-
 
 }

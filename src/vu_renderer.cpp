@@ -1,5 +1,6 @@
 #include "vu_renderer.h"
 #include "display_mgr.h"
+#include "audio_input.h"
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <algorithm>
@@ -75,7 +76,123 @@ void drawEmblemNL(Adafruit_GFX* g, int16_t x, int16_t y) {
   drawThickLine(g, x + 54, y + 16, x + 54, y + 48, 1, colGold);
   drawThickLine(g, x + 54, y + 48, x + 70, y + 48, 1, colGold);
 }
+
+struct EyeParams {
+  uint8_t style;
+  float topCos, topSin;
+  bool topOverlap;
+  float botCos, botSin;
+  bool botOverlap;
+  float ringOuterRadius;
+  float peakRimDepth;
+  float heaterFactor;
+  float phosphorFactor;
+};
+
+inline uint16_t cathodeGlowColor(float radial, int16_t dx, int16_t dy,
+                                 int16_t innerGlow, int16_t outerGlow, float heaterFactor) {
+  const float startR = innerGlow * 0.85f;
+  const float spanR  = (outerGlow * 0.92f) - startR;
+  if (spanR <= 1.0f || heaterFactor <= 0.001f) return 0x0000;
+
+  const float normDist = constrain((radial - startR) / spanR, 0.0f, 1.0f);
+  const float inv = 1.0f - normDist;
+  const float falloff = inv * inv * inv;
+
+  constexpr float bayer2x2[2][2] = {{0.125f, 0.625f}, {0.875f, 0.375f}};
+  const float dither = bayer2x2[dy & 1][dx & 1];
+
+  const uint8_t red = min<int>(31, static_cast<int>(5.5f * falloff * heaterFactor + dither));
+  uint8_t green = 0;
+  const float rimDist = radial - static_cast<float>(innerGlow);
+  if (rimDist >= -1.0f && rimDist < 4.0f) {
+    const float rimT = 1.0f - constrain(rimDist / 4.0f, 0.0f, 1.0f);
+    green = static_cast<uint8_t>(2.0f * rimT * rimT * heaterFactor);
+  }
+  return (red << 11) | (green << 5);
+}
+
+uint16_t eyeRingColor(const EyeParams& p, int16_t dx, int16_t dy,
+                      int16_t innerGlow, int16_t outerGlow) {
+  const float edgeFadePixels = (p.style == 0) ? 10.0f : 6.0f;
+  const float radial = sqrtf(static_cast<float>(dx * dx + dy * dy));
+
+  const float innerCov = constrain((radial - innerGlow) / edgeFadePixels, 0.0f, 1.0f);
+  const float innerSmooth = innerCov * innerCov * (3.0f - 2.0f * innerCov);
+
+  const float effectiveOuter = (p.style == 2)
+      ? min(static_cast<float>(outerGlow), p.ringOuterRadius)
+      : static_cast<float>(outerGlow);
+  const float outerCov = constrain((effectiveOuter - radial) / edgeFadePixels, 0.0f, 1.0f);
+  const float outerSmooth = outerCov * outerCov * (3.0f - 2.0f * outerCov);
+  const float radialSmooth = min(innerSmooth, outerSmooth);
+
+  const uint16_t glowBg = cathodeGlowColor(radial, dx, dy, innerGlow, outerGlow, p.heaterFactor);
+  if (radialSmooth <= 0.001f) return glowBg;
+
+  const float absDx = fabsf(static_cast<float>(dx));
+  const float absDy = fabsf(static_cast<float>(dy));
+  float sectorSmooth = 1.0f;
+  float overlapFactor = 0.0f;
+  float wireShadow = 1.0f;
+
+  if (p.style == 0) {
+    const bool isBottom = (dy > 0);
+    const float gapCos = isBottom ? p.botCos : p.topCos;
+    const float gapSin = isBottom ? p.botSin : p.topSin;
+    const bool overlap = isBottom ? p.botOverlap : p.topOverlap;
+    if (!overlap) {
+      const float cov = constrain((absDx * gapCos - absDy * gapSin) / edgeFadePixels, 0.0f, 1.0f);
+      sectorSmooth = cov * cov * (3.0f - 2.0f * cov);
+    } else {
+      const float edge = absDy * gapSin - absDx * gapCos;
+      if (edge > 0.0f) {
+        const float cov = constrain(edge / 3.0f, 0.0f, 1.0f);
+        overlapFactor = cov * cov * (3.0f - 2.0f * cov);
+      }
+    }
+    if (absDx > absDy && absDy < 3.0f) {
+      const float t = absDy / 3.0f;
+      wireShadow = 0.58f + 0.42f * (t * t * (3.0f - 2.0f * t));
+    }
+  } else if (p.style == 1) {
+    const float u = max(absDx, absDy);
+    const float v = min(absDx, absDy);
+    if (!p.topOverlap) {
+      const float cov = constrain((v * p.topCos - u * p.topSin) / edgeFadePixels, 0.0f, 1.0f);
+      sectorSmooth = cov * cov * (3.0f - 2.0f * cov);
+    } else {
+      const float edge = u * p.topSin - v * p.topCos;
+      if (edge > -1.5f) {
+        const float cov = constrain((edge + 1.5f) / 3.0f, 0.0f, 1.0f);
+        overlapFactor = sqrtf(cov);
+      }
+    }
+  } else {
+    if (p.peakRimDepth > 0.0f) {
+      const float distFromRim = static_cast<float>(outerGlow) - radial;
+      if (distFromRim < p.peakRimDepth) {
+        const float cov = constrain((p.peakRimDepth - distFromRim) / 4.0f, 0.0f, 1.0f);
+        overlapFactor = sqrtf(cov);
+      }
+    }
+  }
+
+  const float coverage = min(radialSmooth, sectorSmooth);
+  if (coverage <= 0.001f) return glowBg;
+
+  const float activeGlow = coverage * wireShadow * p.phosphorFactor;
+  constexpr float bayer2x2[2][2] = {{0.125f, 0.625f}, {0.875f, 0.375f}};
+  const float dither = bayer2x2[dy & 1][dx & 1];
+
+  const uint8_t bgRed = (glowBg >> 11) & 0x1F;
+  const uint8_t green = min(63, static_cast<int>((36.0f + 27.0f * overlapFactor) * activeGlow + dither));
+  const uint8_t red   = min(31, static_cast<int>((2.0f + 24.0f * overlapFactor) * activeGlow + bgRed * (1.0f - activeGlow) + dither));
+  const uint8_t blue  = min(31, static_cast<int>((2.0f + 4.0f * overlapFactor) * activeGlow + dither));
+  return (red << 11) | (green << 5) | blue;
+}
 } // namespace
+
 
 
 void VuRenderer::begin() {
@@ -220,6 +337,7 @@ void VuRenderer::applyCurrentMode() {
   _needleDrawn[0] = _needleDrawn[1] = false;
   _drawnLevel[0] = _drawnLevel[1] = -1.0f;
   _barsInitialized = false;
+  _eyeInitialized = false;
   _bgLoaded = false;
 
   if (g_settings.viewMode == VIEW_ANALOG_NEEDLE) {
@@ -241,8 +359,11 @@ void VuRenderer::applyCurrentMode() {
     if (!_bgLoaded) _drawFallbackDial();
     _renderNeedleChannel(0, 0.0f);
     _renderNeedleChannel(1, 0.0f);
+  } else if (g_settings.viewMode == VIEW_SEGMENT_BARS) {
+    _barsInitialized = false;
   } else {
-    _initBarsStatic();
+    _eyeWarmupStartMs = millis();
+    _renderMagicEye(0.0f, 0.0f, true);
   }
 }
 
@@ -253,13 +374,16 @@ void VuRenderer::nextSkin() {
     } else {
       if (!_roundSkins.empty()) g_settings.roundSkinIdx = (g_settings.roundSkinIdx + 1) % _roundSkins.size();
     }
-  } else {
+  } else if (g_settings.viewMode == VIEW_SEGMENT_BARS) {
     const uint8_t totalBarModes = 5 + static_cast<uint8_t>(_barSkins.size());
     g_settings.barStyleIdx = (g_settings.barStyleIdx + 1) % totalBarModes;
+  } else {
+    g_settings.eyeStyleIdx = (g_settings.eyeStyleIdx + 1) % 3;
   }
   saveSettings();
   applyCurrentMode();
 }
+
 
 void VuRenderer::_renderNeedleChannel(uint8_t channel, float level) {
   if (!_bgLoaded || !_bgPixels) return;
@@ -382,10 +506,19 @@ void VuRenderer::_initBarsStatic() {
 }
 
 void VuRenderer::_renderBarsFrame(float lvlL, float lvlR, float peakL, float peakR) {
-  if (!_barsInitialized) _initBarsStatic();
+  static uint16_t prevSegCol[2][48];
+  static uint8_t  prevStyle = 255;
+
   const uint8_t style = g_settings.barStyleIdx % 5;
+  bool fullBarPass = false;
+  if (!_barsInitialized || prevStyle != style) {
+    _initBarsStatic();
+    prevStyle = style;
+    fullBarPass = true;
+  }
 
   uint16_t colLow = 0x07E0, colMid = 0xFFE0, colHigh = 0xF800, colOff = 0x10A2;
+
   if (style == 1) {
     colLow = 0x07FF; colMid = 0x57FF; colHigh = 0xF810; colOff = 0x0244;
   } else if (style == 2) {
@@ -401,64 +534,177 @@ void VuRenderer::_renderBarsFrame(float lvlL, float lvlR, float peakL, float pea
   const float lvls[2]   = {lvlL, lvlR};
   const float pks[2]    = {peakL, peakR};
 
-  if (g_display.type() == DISP_SINGLE_NV3007) {
-    const int16_t bx = 32, bw = 382, bh = 28;
-    const int16_t by[2] = {20, 94};
-    if (!_ensurePatchBuf(static_cast<size_t>(bw) * bh)) return;
+  const bool isStereo = (g_display.type() == DISP_SINGLE_NV3007);
+  const int16_t bx    = isStereo ? 32  : 24;
+  const int16_t bw    = isStereo ? 382 : 192;
+  const int16_t bh    = 28;
+  const int16_t by[2] = { static_cast<int16_t>(isStereo ? 20 : 106),
+                          static_cast<int16_t>(isStereo ? 94 : 106) };
 
-    const float segStep = static_cast<float>(bw) / numSegs;
-    const int16_t segW = max<int16_t>(1, static_cast<int16_t>(segStep) - gapPx);
+  const float segStep = static_cast<float>(bw) / numSegs;
+  const int16_t segW  = max<int16_t>(1, static_cast<int16_t>(segStep) - gapPx);
+  if (!_ensurePatchBuf(static_cast<size_t>(bw) * bh)) return;
 
-    for (uint8_t ch = 0; ch < 2; ++ch) {
-      const uint8_t activeSeg = lroundf(lvls[ch] * numSegs);
-      const uint8_t peakSeg   = lroundf(pks[ch] * numSegs);
+  // Плавный «ламповый» накал дежурного 1-го сегмента (остывает и разгорается за ~350 мс)
+  static float idleGlow = 1.0f;
+  static uint32_t lastGlowMs = 0;
+  const uint32_t nowMs = millis();
+  const float dtGlow = (lastGlowMs == 0) ? 0.016f : constrain((nowMs - lastGlowMs) / 1000.0f, 0.001f, 0.1f);
+  lastGlowMs = nowMs;
+
+  const float targetGlow = (g_settings.barIdleDot && !g_audio.isMuted()) ? 1.0f : 0.0f;
+  const float glowStep = dtGlow / 0.35f; // 350 мс на полный розжиг/остывание
+  if (idleGlow < targetGlow) idleGlow = min(targetGlow, idleGlow + glowStep);
+  else if (idleGlow > targetGlow) idleGlow = max(targetGlow, idleGlow - glowStep);
+
+  // Нелинейная кривая остывания нити накала (квадратичная гамма)
+  const float filamentCurve = idleGlow * idleGlow;
+
+  for (uint8_t ch = 0; ch < 2; ++ch) {
+    const uint8_t sigSeg  = static_cast<uint8_t>(lroundf(lvls[ch] * numSegs));
+    const uint8_t peakSeg = static_cast<uint8_t>(lroundf(pks[ch] * numSegs));
+    const int8_t target   = isStereo ? -1 : static_cast<int8_t>(ch);
+
+    auto getSegColor = [&](uint8_t s) -> uint16_t {
+      const uint8_t drawIdx = (style == 4 && ch == 0) ? (numSegs - 1 - s) : s;
+      const float ratio = static_cast<float>(drawIdx) / numSegs;
+      const uint16_t onCol = (ratio >= 0.82f) ? colHigh : (ratio >= 0.65f ? colMid : colLow);
+
+      if (drawIdx < sigSeg || (peakSeg > 0 && drawIdx == peakSeg - 1)) {
+        return onCol; // Активный сигнал или пиковый маркер
+      }
+      if (drawIdx == 0 && filamentCurve > 0.01f) {
+        return blendRGB565(colOff, onCol, filamentCurve); // Остывающий/горящий дежурный сегмент
+      }
+      return colOff;
+    };
+
+    if (fullBarPass) {
       memset(_patchBuf, 0, static_cast<size_t>(bw) * bh * sizeof(uint16_t));
-
       for (uint8_t s = 0; s < numSegs; ++s) {
-        const uint8_t drawIdx = (style == 4 && ch == 0) ? (numSegs - 1 - s) : s;
-        const float ratio = static_cast<float>(drawIdx) / numSegs;
-        const uint16_t onCol = (ratio >= 0.82f) ? colHigh : (ratio >= 0.65f ? colMid : colLow);
-        const bool isLit = (drawIdx < activeSeg) || (peakSeg > 0 && drawIdx == peakSeg - 1);
-        const uint16_t c = isLit ? onCol : colOff;
-
+        const uint16_t c = getSegColor(s);
+        prevSegCol[ch][s] = c;
         const int16_t sx = static_cast<int16_t>(s * segStep);
         for (int16_t y = 0; y < bh; ++y) {
           uint16_t* row = _patchBuf + static_cast<size_t>(y) * bw;
           for (int16_t x = sx; x < min<int16_t>(bw, sx + segW); ++x) row[x] = c;
         }
       }
-      g_display.drawRGBBitmap(bx, by[ch], _patchBuf, bw, bh, -1);
-    }
-  } else {
-    const int16_t bx = 24, by = 106, bw = 192, bh = 28;
-    if (!_ensurePatchBuf(static_cast<size_t>(bw) * bh)) return;
-
-    const float segStep = static_cast<float>(bw) / numSegs;
-    const int16_t segW = max<int16_t>(1, static_cast<int16_t>(segStep) - gapPx);
-
-    for (uint8_t ch = 0; ch < 2; ++ch) {
-      const uint8_t activeSeg = lroundf(lvls[ch] * numSegs);
-      const uint8_t peakSeg   = lroundf(pks[ch] * numSegs);
-      memset(_patchBuf, 0, static_cast<size_t>(bw) * bh * sizeof(uint16_t));
-
+      g_display.drawRGBBitmap(bx, by[ch], _patchBuf, bw, bh, target);
+    } else {
       for (uint8_t s = 0; s < numSegs; ++s) {
-        const uint8_t drawIdx = (style == 4 && ch == 0) ? (numSegs - 1 - s) : s;
-        const float ratio = static_cast<float>(drawIdx) / numSegs;
-        const uint16_t onCol = (ratio >= 0.82f) ? colHigh : (ratio >= 0.65f ? colMid : colLow);
-        const bool isLit = (drawIdx < activeSeg) || (peakSeg > 0 && drawIdx == peakSeg - 1);
-        const uint16_t c = isLit ? onCol : colOff;
+        const uint16_t c = getSegColor(s);
+        if (prevSegCol[ch][s] == c) continue;
+        prevSegCol[ch][s] = c;
 
-        const int16_t sx = static_cast<int16_t>(s * segStep);
-        for (int16_t y = 0; y < bh; ++y) {
-          uint16_t* row = _patchBuf + static_cast<size_t>(y) * bw;
-          for (int16_t x = sx; x < min<int16_t>(bw, sx + segW); ++x) row[x] = c;
-        }
+        const size_t totalPix = static_cast<size_t>(segW) * bh;
+        for (size_t i = 0; i < totalPix; ++i) _patchBuf[i] = c;
+
+        const int16_t sx = bx + static_cast<int16_t>(s * segStep);
+        g_display.drawRGBBitmap(sx, by[ch], _patchBuf, segW, bh, target);
       }
-      g_display.drawRGBBitmap(bx, by, _patchBuf, bw, bh, static_cast<int8_t>(ch));
     }
   }
 }
 
+void VuRenderer::_renderMagicEye(float lvlL, float lvlR, bool fullRedraw) {
+  constexpr float pi = 3.14159265f;
+  const uint32_t warmElapsed = millis() - _eyeWarmupStartMs;
+  const bool warmingUp = warmElapsed < 4500;
+
+  // Двухступенчатый прогрев нити накала (0..1.5 с) и люминофора (1.8..4.5 с)
+  float heater = constrain(static_cast<float>(warmElapsed) / 1500.0f, 0.0f, 1.0f);
+  heater = heater * heater * (3.0f - 2.0f * heater);
+  float phosphor = 0.0f;
+  if (warmElapsed > 1800) {
+    const float rawP = constrain(static_cast<float>(warmElapsed - 1800) / 2700.0f, 0.0f, 1.0f);
+    phosphor = powf(rawP, 2.8f);
+  }
+
+  if (fullRedraw || !_eyeInitialized) {
+    g_display.fillScreen(0x0000);
+    _eyeInitialized = true;
+  }
+
+  const bool isStereo = (g_display.type() == DISP_SINGLE_NV3007);
+  const int16_t radius = isStereo ? 66 : 114;
+  const int16_t cx[2] = { static_cast<int16_t>(isStereo ? 112 : 120), static_cast<int16_t>(isStereo ? 316 : 120) };
+  const int16_t cy    = isStereo ? 71 : 120;
+  const float lvls[2] = { warmingUp ? 0.0f : powf(constrain(lvlL * 1.15f, 0.0f, 1.25f), 1.35f),
+                          warmingUp ? 0.0f : powf(constrain(lvlR * 1.15f, 0.0f, 1.25f), 1.35f) };
+
+  const int16_t innerGlow = radius * 36 / 100;
+  const int16_t outerGlow = radius * 86 / 100;
+  const int16_t hubRadius = radius * 34 / 100;
+  const int16_t rimRadius = radius - 2;
+  const int16_t boxSize   = radius * 2 + 1;
+  if (!_ensurePatchBuf(static_cast<size_t>(boxSize) * boxSize)) return;
+
+  for (uint8_t ch = 0; ch < 2; ++ch) {
+    const float lvl = lvls[ch];
+    EyeParams p{};
+    p.style = g_settings.eyeStyleIdx % 3;
+    p.heaterFactor = heater;
+    p.phosphorFactor = phosphor;
+
+    if (p.style == 0) {
+      const float topGap = (69.0f - 69.0f * (lvl * 0.92f)) * pi / 180.0f;
+      p.topOverlap = topGap < 0.0f;
+      p.topCos = cosf(fabsf(topGap));
+      p.topSin = sinf(fabsf(topGap));
+      const float botGap = (69.0f - 69.0f * (powf(lvl, 1.35f) * 0.58f)) * pi / 180.0f;
+      p.botOverlap = botGap < 0.0f;
+      p.botCos = cosf(fabsf(botGap));
+      p.botSin = sinf(fabsf(botGap));
+    } else if (p.style == 1) {
+      const float crossAng = (42.0f - 42.0f * (lvl * 0.94f)) * pi / 180.0f;
+      p.topOverlap = crossAng < 0.0f;
+      p.topCos = cosf(fabsf(crossAng));
+      p.topSin = sinf(fabsf(crossAng));
+    } else {
+      const float minR = static_cast<float>(innerGlow + (isStereo ? 6 : 10));
+      p.ringOuterRadius = minR + (static_cast<float>(outerGlow) - minR) * min(1.0f, lvl);
+      p.peakRimDepth = (lvl > 1.01f) ? min(16.0f, (lvl - 1.01f) * 32.0f) : 0.0f;
+    }
+
+    const int32_t rSq    = static_cast<int32_t>(radius) * radius;
+    const int32_t inSq   = static_cast<int32_t>(innerGlow) * innerGlow;
+    const int32_t outSq  = static_cast<int32_t>(outerGlow) * outerGlow;
+    const int32_t hubSq  = static_cast<int32_t>(hubRadius) * hubRadius;
+    const int32_t rimSq  = static_cast<int32_t>(rimRadius) * rimRadius;
+    const int16_t dotRad = max<int16_t>(3, hubRadius / 4);
+
+    size_t idx = 0;
+    for (int16_t dy = -radius; dy <= radius; ++dy) {
+      const int32_t dySq = static_cast<int32_t>(dy) * dy;
+      for (int16_t dx = -radius; dx <= radius; ++dx) {
+        const int32_t dSq = static_cast<int32_t>(dx) * dx + dySq;
+        uint16_t color = 0x0000;
+        if (dSq <= rSq) {
+          const float dist = sqrtf(static_cast<float>(dSq));
+          if (dSq >= rimSq) {
+            color = 0x4208;
+          } else if (dSq <= hubSq) {
+            if (dx < -hubRadius / 3 && dy < -hubRadius / 3 && dist < hubRadius - 4) color = 0x2104;
+            if (dist <= dotRad) {
+              const float t = 1.0f - dist / (dotRad + 1);
+              color = (static_cast<uint8_t>(30.0f * t * t * heater) << 11) |
+                      (static_cast<uint8_t>(6.0f * t * t * heater) << 5);
+            }
+          } else if (dSq >= inSq && dSq <= outSq) {
+            color = eyeRingColor(p, dx, dy, innerGlow, outerGlow);
+          } else {
+            color = cathodeGlowColor(dist, dx, dy, innerGlow, outerGlow, heater);
+          }
+        }
+        _patchBuf[idx++] = color;
+      }
+    }
+
+    const int8_t target = isStereo ? -1 : static_cast<int8_t>(ch);
+    g_display.drawRGBBitmap(cx[ch] - radius, cy - radius, _patchBuf, boxSize, boxSize, target);
+  }
+}
 
 void VuRenderer::render(float lvlL, float lvlR, float peakL, float peakR) {
   if (g_settings.viewMode == VIEW_ANALOG_NEEDLE) {
@@ -469,7 +715,11 @@ void VuRenderer::render(float lvlL, float lvlR, float peakL, float peakR) {
     if (!_needleDrawn[1] || fabsf(lvlR - _drawnLevel[1]) >= threshold) {
       _renderNeedleChannel(1, lvlR);
     }
-  } else {
+  } else if (g_settings.viewMode == VIEW_SEGMENT_BARS) {
     _renderBarsFrame(lvlL, lvlR, peakL, peakR);
+  } else {
+    _renderMagicEye(lvlL, lvlR, false);
   }
+
 }
+

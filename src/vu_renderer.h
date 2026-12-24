@@ -32,6 +32,8 @@ private:
   float      _drawnLevel[2] = {-1.0f, -1.0f};
   bool       _needleDrawn[2] = {false, false};
   bool       _barsInitialized = false;
+  bool       _eyeInitialized  = false;
+  uint32_t   _eyeWarmupStartMs = 0;
 
   bool _ensurePatchBuf(size_t pixels);
   bool _loadSkinAsset(const String& rgbPath);
@@ -41,7 +43,10 @@ private:
   void _renderNeedleChannel(uint8_t channel, float level);
   void _initBarsStatic();
   void _renderBarsFrame(float lvlL, float lvlR, float peakL, float peakR);
+  void _renderMagicEye(float lvlL, float lvlR, bool fullRedraw);
 };
+
+
 
 extern VuRenderer g_renderer;
 

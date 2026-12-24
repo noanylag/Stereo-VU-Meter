@@ -195,10 +195,13 @@ void AudioInput::update() {
   target[0] = constrain(target[0] * trim, 0.0f, 1.0f);
   target[1] = constrain(target[1] * trim, 0.0f, 1.0f);
 
-    // Настраиваемая баллистика VU-метра (быстрая атака ~20 мс, настраиваемый спад 80..800 мс)
-  const float releaseSec   = constrain(g_settings.fadeSpeedMs, 80, 800) / 1000.0f;
-  const float attackCoeff  = 1.0f - expf(-dt / 0.022f);
+  // Для светодиодных дорожек делаем атаку и спад в 2 раза шустрее, чем для тяжёлой стрелки
+  const bool isBars        = (g_settings.viewMode == VIEW_SEGMENT_BARS);
+  const float releaseSec   = (constrain(g_settings.fadeSpeedMs, 80, 800) / 1000.0f) * (isBars ? 0.45f : 1.0f);
+  const float attackSec    = isBars ? 0.008f : 0.022f;
+  const float attackCoeff  = 1.0f - expf(-dt / attackSec);
   const float releaseCoeff = 1.0f - expf(-dt / releaseSec);
+
 
   for (uint8_t ch = 0; ch < 2; ++ch) {
     const float coeff = (target[ch] >= _vuLevel[ch]) ? attackCoeff : releaseCoeff;
