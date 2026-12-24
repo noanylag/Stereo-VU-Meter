@@ -4,9 +4,18 @@
 
 **Автономный высокоточный стерео-индикатор уровня аудиосигнала на базе микроконтроллера Waveshare ESP32-S3-Zero**
 
-[![Web Flasher](https://shields.io⚡_Прошить_из_браузера-Web_Flasher-0078D4?style=for-the-badge)](https://github.io)
-[![Build Status](https://shields.io)](https://github.com)
-[![Platform](https://shields.io)](https://platformio.org)
+<p align="center">
+  <a href="https://github.io">
+    <img src="https://shields.io⚡_Прошить_из_браузера-Web_Flasher-0078D4?style=for-the-badge" alt="Web Flasher">
+  </a>
+  <a href="https://github.com">
+    <img src="https://shields.io" alt="Build Status">
+  </a>
+  <a href="https://platformio.org">
+    <img src="https://shields.io" alt="Platform">
+  </a>
+</p>
+
 
 Плавная отрисовка без мерцания (**60 FPS**), поддержка аналогового и цифрового (`I2S`) входов, три режима отображения и встроенная веб-панель калибровки.
 
@@ -93,7 +102,8 @@
 
 <div align="center">
 
-### 👉 [Открыть онлайн-прошивальщик NoanyLag Stereo VU-Meter](https://github.io)
+### 👉 <a href="https://github.io">Открыть онлайн-прошивальщик NoanyLag Stereo VU-Meter</a>
+
 
 </div>
 
