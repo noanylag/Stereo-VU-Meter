@@ -1,0 +1,14 @@
+{
+  "name": "NoanyLag Stereo VU-Meter",
+  "version": "1.0.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "firmware.factory.bin", "offset": 0 },
+        { "path": "littlefs.bin", "offset": 2686976 }
+      ]
+    }
+  ]
+}
