@@ -8,7 +8,7 @@
   <a href="https://noanylag.github.io/Stereo-VU-Meter/">
     <img src="https://img.shields.io/badge/⚡_Прошить_из_браузера-Web_Flasher-0078D4?style=for-the-badge" alt="Web Flasher">
   </a>
-  <a href="https://https://github.com">
+  <a href="https://github.com">
     <img src="https://img.shields.io/github/actions/workflow/status/noanylag/Stereo-VU-Meter/deploy-flasher.yml?style=for-the-badge&label=Build&logo=github" alt="Build Status">
   </a>
   <a href="https://platformio.org">
