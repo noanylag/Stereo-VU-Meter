@@ -56,8 +56,11 @@ button.sec{background:#3a6ea5}
 <div class="card">
 <b>1. Настройки железа и входов</b>
 
-<label>Тип дисплея</label>
-<select id="disp"><option value="0">2x GC9A01A (240x240)</option><option value="1">1x NV3007 (428x142)</option></select>
+<div class="row">
+  <div><label>Тип дисплея</label><select id="disp"><option value="0">2x GC9A01A (240x240)</option><option value="1">1x NV3007 (428x142)</option></select></div>
+  <div><label>Ориентация</label><select id="flip" onchange="liveGain()"><option value="0">Стандарт (0°)</option><option value="1">Перевёрнуто (180°)</option></select></div>
+</div>
+
 <div class="row">
 <div><label>I2S разрядность</label><select id="i2s32"><option value="1">32-bit</option><option value="0">16-bit</option></select></div>
 <div><label>I2S шкала</label><select id="i2sagc"><option value="0">Точная 0 dBFS</option><option value="1">Автоуровень (АРУ)</option></select></div>
@@ -155,7 +158,9 @@ async function loadState(){
   const r = await fetch('/api/state'); const d = await r.json();
   document.getElementById('info').innerText = `LittleFS: занято ${(d.used/1024).toFixed(0)} КБ из ${(d.total/1024).toFixed(0)} КБ`;
   document.getElementById('disp').value = d.disp;
+  document.getElementById('flip').value = d.flip ? 1 : 0;
   document.getElementById('i2s32').value = d.i2s32 ? 1 : 0;
+
   document.getElementById('i2sagc').value = d.i2sagc ? 1 : 0;
   document.getElementById('dim').value = d.dim;
   document.getElementById('stby').value = d.stby;
@@ -217,12 +222,14 @@ function liveGain(){
     const m = document.getElementById('inmode').value;
     const f = document.getElementById('fade').value;
     const bi = document.getElementById('baridle').value;
-    fetch(`/api/live?gain=${g}&inmode=${m}&fade=${f}&baridle=${bi}`);
+    const fl = document.getElementById('flip').value;
+    fetch(`/api/live?gain=${g}&inmode=${m}&fade=${f}&baridle=${bi}&flip=${fl}`);
   }, 60);
 }
 async function saveCfg(silent = false){
   const p = new URLSearchParams({
     disp: document.getElementById('disp').value,
+    flip: document.getElementById('flip').value,
     i2s32: document.getElementById('i2s32').value,
     i2sagc: document.getElementById('i2sagc').value,
     dim: document.getElementById('dim').value,
@@ -232,6 +239,7 @@ async function saveCfg(silent = false){
     fade: document.getElementById('fade').value,
     baridle: document.getElementById('baridle').value
   });
+
   await fetch('/api/save?' + p.toString());
   if (!silent) alert('Настройки сохранены в память!');
 }
@@ -375,6 +383,7 @@ void startWebSetupPortal() {
     doc["used"] = LittleFS.usedBytes();
     doc["total"] = LittleFS.totalBytes();
     doc["disp"] = g_settings.displayType;
+    doc["flip"] = g_settings.screenFlip180;
     doc["i2s32"] = g_settings.i2s32Bit;
     doc["i2sagc"] = g_settings.i2sUseAgc;
     doc["dim"] = g_settings.extDimType;
@@ -407,6 +416,10 @@ void startWebSetupPortal() {
     if (server.hasArg("gain"))    g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 3.0f);
     if (server.hasArg("fade"))    g_settings.fadeSpeedMs  = constrain(server.arg("fade").toInt(), 80, 800);
     if (server.hasArg("baridle")) g_settings.barIdleDot   = server.arg("baridle").toInt() != 0;
+    if (server.hasArg("flip")) {
+      g_settings.screenFlip180 = server.arg("flip").toInt() != 0;
+      g_display.applyRotation();
+    }
     saveSettings();
     server.send(200, "text/plain", "OK");
   });
@@ -415,6 +428,15 @@ void startWebSetupPortal() {
     if (server.hasArg("gain"))    g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 3.0f);
     if (server.hasArg("fade"))    g_settings.fadeSpeedMs  = constrain(server.arg("fade").toInt(), 80, 800);
     if (server.hasArg("baridle")) g_settings.barIdleDot   = server.arg("baridle").toInt() != 0;
+    if (server.hasArg("flip")) {
+      bool nf = server.arg("flip").toInt() != 0;
+      if (nf != g_settings.screenFlip180) {
+        g_settings.screenFlip180 = nf;
+        g_display.applyRotation();
+        g_renderer.applyCurrentMode();
+      }
+    }
+
     if (server.hasArg("inmode")) {
 
 
@@ -555,7 +577,7 @@ void startWebSetupPortal() {
         g_settings.viewMode = (g_settings.viewMode + 1) % VIEW_MODE_COUNT;
         g_renderer.scanSkins();
         g_renderer.applyCurrentMode();
-        const char* modeNames[] = {"Стрелки", "Дорожки", "Магический глаз"};
+        const char* modeNames[] = {"Стрелки", "Дорожки", "Магический глаз", "Спектроанализатор"};
         msg = String("Режим: ") + modeNames[g_settings.viewMode];
       }
 

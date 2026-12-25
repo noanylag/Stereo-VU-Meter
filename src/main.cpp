@@ -20,6 +20,7 @@ void loadSettings() {
   g_settings.stereoSkinIdx  = prefs.getUChar("sSkin", 0);
   g_settings.barStyleIdx    = prefs.getUChar("bStyle", 0);
   g_settings.eyeStyleIdx    = prefs.getUChar("eyeStyle", 0);
+  g_settings.specStyleIdx   = prefs.getUChar("specStyle", 0);
   g_settings.extDimType     = prefs.getUChar("dimType", DIM_ANALOG_0_3V3);
   g_settings.stbyPolarity   = prefs.getUChar("stbyPol", STBY_ACTIVE_LOW);
   g_settings.i2s32Bit       = prefs.getBool("i2s32", true);
@@ -27,9 +28,9 @@ void loadSettings() {
   g_settings.gainTrim       = prefs.getFloat("gainTrim", 1.0f);
   g_settings.fadeSpeedMs    = prefs.getUShort("fadeMs", 280);
   g_settings.barIdleDot     = prefs.getBool("barIdle", true);
+  g_settings.screenFlip180  = prefs.getBool("flip180", false);
   prefs.end();
 }
-
 
 void saveSettings() {
   prefs.begin("noanylag_vu", false);
@@ -41,6 +42,7 @@ void saveSettings() {
   prefs.putUChar("sSkin", g_settings.stereoSkinIdx);
   prefs.putUChar("bStyle", g_settings.barStyleIdx);
   prefs.putUChar("eyeStyle", g_settings.eyeStyleIdx);
+  prefs.putUChar("specStyle", g_settings.specStyleIdx);
   prefs.putUChar("dimType", g_settings.extDimType);
   prefs.putUChar("stbyPol", g_settings.stbyPolarity);
   prefs.putBool("i2s32", g_settings.i2s32Bit);
@@ -48,6 +50,7 @@ void saveSettings() {
   prefs.putFloat("gainTrim", g_settings.gainTrim);
   prefs.putUShort("fadeMs", g_settings.fadeSpeedMs);
   prefs.putBool("barIdle", g_settings.barIdleDot);
+  prefs.putBool("flip180", g_settings.screenFlip180);
   prefs.end();
 }
 

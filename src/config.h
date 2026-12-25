@@ -56,8 +56,10 @@ enum ViewMode : uint8_t {
   VIEW_ANALOG_NEEDLE = 0,
   VIEW_SEGMENT_BARS  = 1,
   VIEW_MAGIC_EYE     = 2,
+  VIEW_SPECTRUM      = 3,
   VIEW_MODE_COUNT
 };
+
 
 enum InputSourceMode : uint8_t {
   IN_ADC_AGC  = 0,  // Аналог с автоуровнем
@@ -98,6 +100,7 @@ struct DeviceSettings {
   uint8_t stereoSkinIdx   = 0;
   uint8_t barStyleIdx     = 0;
   uint8_t eyeStyleIdx     = 0;    // 0 = EM4 (2 лепестка), 1 = EM1 (Крест), 2 = Круг
+  uint8_t specStyleIdx    = 0;    // 0 = VFD бирюза (как на фото), 1 = Classic LED, 2 = Warm Amber
   uint8_t extDimType      = DIM_ANALOG_0_3V3;
   uint8_t stbyPolarity    = STBY_ACTIVE_LOW;
   bool    i2s32Bit        = true;   // true = 32-bit slot, false = 16-bit slot
@@ -105,7 +108,9 @@ struct DeviceSettings {
   float   gainTrim        = 1.0f;   // Подстройка чувствительности (0.20 .. 3.00)
   uint16_t fadeSpeedMs    = 280;    // Время спада стрелки (80 .. 800 мс)
   bool    barIdleDot      = true;   // Дежурный 1-й сегмент дорожек в тишине
+  bool    screenFlip180   = false;  // Переворот изображения на 180 градусов
 };
+
 
 
 

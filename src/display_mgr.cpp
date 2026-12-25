@@ -186,7 +186,19 @@ void DisplayManager::begin(DisplayType type) {
   } else {
     _initDualGC9A01A();
   }
+  applyRotation();
 }
+
+void DisplayManager::applyRotation() {
+  const uint8_t rot = g_settings.screenFlip180 ? 3 : 1;
+  if (_type == DISP_SINGLE_NV3007) {
+    if (_nv3007) _nv3007->setRotation(rot);
+  } else {
+    if (_gcLeft)  _gcLeft->setRotation(rot);
+    if (_gcRight) _gcRight->setRotation(rot);
+  }
+}
+
 
 void DisplayManager::_initNV3007() {
   NV3007Driver* drv = new NV3007Driver(&SPI, PIN_CS_LEFT, PIN_TFT_DC, PIN_TFT_RST);
@@ -229,13 +241,15 @@ uint16_t DisplayManager::height() const {
 
 Adafruit_GFX* DisplayManager::getGfx(uint8_t channel) {
   if (_type == DISP_SINGLE_NV3007) return _nv3007;
-  return (channel == 0) ? _gcLeft : _gcRight;
+  const uint8_t hwCh = g_settings.screenFlip180 ? (1 - channel) : channel;
+  return (hwCh == 0) ? _gcLeft : _gcRight;
 }
 
 void DisplayManager::selectChannel(int8_t target) {
   if (_type != DISP_DUAL_GC9A01A) return;
-  digitalWrite(PIN_CS_LEFT,  (target == 0 || target < 0) ? LOW : HIGH);
-  digitalWrite(PIN_CS_RIGHT, (target == 1 || target < 0) ? LOW : HIGH);
+  const int8_t hwTarget = (target >= 0 && g_settings.screenFlip180) ? (1 - target) : target;
+  digitalWrite(PIN_CS_LEFT,  (hwTarget == 0 || hwTarget < 0) ? LOW : HIGH);
+  digitalWrite(PIN_CS_RIGHT, (hwTarget == 1 || hwTarget < 0) ? LOW : HIGH);
 }
 
 void DisplayManager::fillScreen(uint16_t color, int8_t target) {
@@ -243,8 +257,9 @@ void DisplayManager::fillScreen(uint16_t color, int8_t target) {
     if (_nv3007) _nv3007->fillScreen(color);
     return;
   }
-  if (target <= 0 && _gcLeft)  _gcLeft->fillScreen(color);
-  if (target != 0 && _gcRight) _gcRight->fillScreen(color);
+  const int8_t hwTarget = (target >= 0 && g_settings.screenFlip180) ? (1 - target) : target;
+  if (hwTarget <= 0 && _gcLeft)  _gcLeft->fillScreen(color);
+  if (hwTarget != 0 && _gcRight) _gcRight->fillScreen(color);
 }
 
 void DisplayManager::drawRGBBitmap(int16_t x, int16_t y, const uint16_t* bitmap,
@@ -253,9 +268,11 @@ void DisplayManager::drawRGBBitmap(int16_t x, int16_t y, const uint16_t* bitmap,
     if (_nv3007) _nv3007->drawRGBBitmap(x, y, const_cast<uint16_t*>(bitmap), w, h);
     return;
   }
-  if (target <= 0 && _gcLeft)  _gcLeft->drawRGBBitmap(x, y, const_cast<uint16_t*>(bitmap), w, h);
-  if (target != 0 && _gcRight) _gcRight->drawRGBBitmap(x, y, const_cast<uint16_t*>(bitmap), w, h);
+  const int8_t hwTarget = (target >= 0 && g_settings.screenFlip180) ? (1 - target) : target;
+  if (hwTarget <= 0 && _gcLeft)  _gcLeft->drawRGBBitmap(x, y, const_cast<uint16_t*>(bitmap), w, h);
+  if (hwTarget != 0 && _gcRight) _gcRight->drawRGBBitmap(x, y, const_cast<uint16_t*>(bitmap), w, h);
 }
+
 
 void DisplayManager::setBrightnessImmediate(uint8_t pwm) {
   _fading = false;

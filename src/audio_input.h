@@ -11,10 +11,16 @@ public:
   void update();                // Вызывается в главном цикле
 
 
-  float levelL() const { return _vuLevel[0]; } // 0.0 .. 1.0 (с баллистикой VU)
+  static constexpr uint8_t SPEC_BANDS = 28;
+  float levelL() const { return _vuLevel[0]; }
   float levelR() const { return _vuLevel[1]; }
-  float peakL()  const { return _peakHold[0]; } // 0.0 .. 1.0 (для пиковых маркеров дорожек)
-  float peakR()  const { return _peakHold[1]; }
+  float peakL()  const { return _peakLevel[0]; }
+  float peakR()  const { return _peakLevel[1]; }
+  const float* specBandsL() const { return _specVal[0]; }
+  const float* specBandsR() const { return _specVal[1]; }
+  const float* specPeaksL() const { return _specPeak[0]; }
+  const float* specPeaksR() const { return _specPeak[1]; }
+
   void  resetPeaks();
 
 private:
@@ -24,9 +30,18 @@ private:
 
   float    _dcOffset[2]  = {2048.0f, 2048.0f};
   float    _agcPeak      = 0.25f;
-  float    _vuLevel[2]   = {0.0f, 0.0f};
-  float    _peakHold[2]  = {0.0f, 0.0f};
-  uint32_t _peakTime[2]  = {0, 0};
+  float _vuLevel[2]   = {0.0f, 0.0f};
+  float _peakLevel[2] = {0.0f, 0.0f};
+  uint32_t _peakHoldMs[2] = {0, 0};
+
+  static constexpr uint16_t FFT_N = 256;
+  float _fftBuf[2][FFT_N] = {};
+  uint16_t _fftPos = 0;
+  float _specVal[2][SPEC_BANDS]  = {};
+  float _specPeak[2][SPEC_BANDS] = {};
+  uint32_t _specPeakMs[2][SPEC_BANDS] = {};
+  void _computeSpectrum(float dt, uint32_t now);
+
   uint32_t _lastStepMs   = 0;
 
   void _initI2S();

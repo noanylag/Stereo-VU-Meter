@@ -5,11 +5,11 @@
 #include <Adafruit_GC9A01A.h>
 #include "config.h"
 
-class DisplayManager {
-public:
+ class DisplayManager {
+  public:
   void begin(DisplayType type);
+  void applyRotation();
   DisplayType type() const { return _type; }
-
   uint16_t width() const;
   uint16_t height() const;
 

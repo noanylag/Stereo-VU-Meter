@@ -338,6 +338,7 @@ void VuRenderer::applyCurrentMode() {
   _drawnLevel[0] = _drawnLevel[1] = -1.0f;
   _barsInitialized = false;
   _eyeInitialized = false;
+  _specInitialized = false;
   _bgLoaded = false;
 
   if (g_settings.viewMode == VIEW_ANALOG_NEEDLE) {
@@ -361,10 +362,13 @@ void VuRenderer::applyCurrentMode() {
     _renderNeedleChannel(1, 0.0f);
   } else if (g_settings.viewMode == VIEW_SEGMENT_BARS) {
     _barsInitialized = false;
-  } else {
+  } else if (g_settings.viewMode == VIEW_MAGIC_EYE) {
     _eyeWarmupStartMs = millis();
     _renderMagicEye(0.0f, 0.0f, true);
+  } else {
+    _renderSpectrum(true);
   }
+
 }
 
 void VuRenderer::nextSkin() {
@@ -375,11 +379,14 @@ void VuRenderer::nextSkin() {
       if (!_roundSkins.empty()) g_settings.roundSkinIdx = (g_settings.roundSkinIdx + 1) % _roundSkins.size();
     }
   } else if (g_settings.viewMode == VIEW_SEGMENT_BARS) {
-    const uint8_t totalBarModes = 5 + static_cast<uint8_t>(_barSkins.size());
+    const uint8_t totalBarModes = 7 + static_cast<uint8_t>(_barSkins.size());
     g_settings.barStyleIdx = (g_settings.barStyleIdx + 1) % totalBarModes;
-  } else {
+  } else if (g_settings.viewMode == VIEW_MAGIC_EYE) {
     g_settings.eyeStyleIdx = (g_settings.eyeStyleIdx + 1) % 3;
+  } else {
+    g_settings.specStyleIdx = (g_settings.specStyleIdx + 1) % 3;
   }
+
   saveSettings();
   applyCurrentMode();
 }
@@ -466,8 +473,8 @@ void VuRenderer::_renderNeedleChannel(uint8_t channel, float level) {
 
 void VuRenderer::_initBarsStatic() {
   const uint8_t style = g_settings.barStyleIdx;
-  if (style >= 5 && (style - 5) < _barSkins.size()) {
-    if (_loadSkinAsset(_barSkins[style - 5])) {
+  if (style >= 7 && (style - 7) < _barSkins.size()) {
+    if (_loadSkinAsset(_barSkins[style - 7])) {
       _bgLoaded = true;
       g_display.drawRGBBitmap(0, 0, _bgPixels, g_display.width(), g_display.height(), -1);
       _barsInitialized = true;
@@ -475,18 +482,89 @@ void VuRenderer::_initBarsStatic() {
     }
   }
 
-  const uint16_t bgCol = (style == 1) ? 0x0122 : (style == 2 ? 0x1040 : 0x0000);
+  const uint16_t bgCol = (style == 1) ? 0x0122 : (style == 2 ? 0x1040 : (style == 6 ? 0x00C2 : 0x0000));
   g_display.fillScreen(bgCol);
+
 
   if (g_display.type() == DISP_SINGLE_NV3007) {
     Adafruit_GFX* gfx = g_display.getGfx(0);
     if (gfx) {
       gfx->setFont();
       gfx->setTextSize(1);
-      gfx->setTextColor(0x9CD3);
-      gfx->setCursor(14, 22);  gfx->print("L");
-      gfx->setCursor(14, 112); gfx->print("R");
-      gfx->setCursor(32, 67);  gfx->print("-40   -30   -20   -10    -6   -3    0   +3 dB");
+
+      if (style == 5) {
+        // Стиль 5: Классическая студийная VFD-шкала (как на фото)
+        constexpr uint16_t cGreen  = 0x2F48;
+        constexpr uint16_t cCream  = 0xFF73;
+        constexpr uint16_t cOrange = 0xFD20;
+        constexpr uint16_t cRed    = 0xF986;
+        constexpr uint16_t cPink   = 0xFC10;
+
+        gfx->setTextColor(cGreen);
+        gfx->setCursor(14, 44); gfx->print("L");
+        gfx->setCursor(14, 88); gfx->print("R");
+
+        // Зелёные базовые линии и вертикальные риски (-30 .. -1)
+        const int16_t ticks[] = {42, 82, 122, 162, 196, 226};
+        gfx->drawFastHLine(32, 54, 212, cGreen);
+        gfx->drawFastHLine(32, 85, 212, cGreen);
+        for (int16_t tx : ticks) {
+          gfx->drawFastVLine(tx, 46, 8, cGreen);
+          gfx->drawFastVLine(tx, 86, 8, cGreen);
+        }
+
+        // Светящиеся блоки справа от 0 дБ (0, +1, +2, +4, +8)
+        auto drawOverBlocks = [&](int16_t yTop) {
+          gfx->fillRect(248, yTop, 5,  11, cCream);  // 0
+          gfx->fillRect(256, yTop, 32, 11, cCream);  // +1
+          gfx->fillRect(291, yTop, 32, 11, cCream);  // +2
+          gfx->fillRect(326, yTop, 11, 11, cPink);   // +4 (1)
+          gfx->fillRect(339, yTop, 11, 11, cRed);    // +4 (2)
+          gfx->fillRect(353, yTop, 6,  11, cRed);    // +8 (1)
+          gfx->fillRect(361, yTop, 6,  11, cRed);    // +8 (2)
+          gfx->fillRect(369, yTop, 6,  11, cRed);    // +8 (3)
+          gfx->fillRect(378, yTop, 36, 11, cPink);   // +8 (финал)
+        };
+        drawOverBlocks(43);
+        drawOverBlocks(86);
+
+        // Цветная шкала цифр в децибелах по всей ширине (от X=32 до X=414)
+        gfx->setTextColor(cGreen);
+        gfx->setCursor(34,  66); gfx->print("-30");
+        gfx->setCursor(74,  66); gfx->print("-20");
+        gfx->setCursor(114, 66); gfx->print("-10");
+        gfx->setCursor(156, 66); gfx->print("-5");
+        gfx->setCursor(190, 66); gfx->print("-3");
+        gfx->setCursor(220, 66); gfx->print("-1");
+        gfx->setTextColor(cCream);
+        gfx->setCursor(248, 66); gfx->print("0");
+        gfx->setTextColor(cOrange);
+        gfx->setCursor(266, 66); gfx->print("+1");
+        gfx->setCursor(301, 66); gfx->print("+2");
+        gfx->setTextColor(cRed);
+        gfx->setCursor(334, 66); gfx->print("+4");
+        gfx->setCursor(374, 66); gfx->print("+8 dB");
+      } else {
+        const uint16_t txtCol  = (style == 6) ? 0x27FB : 0x9CD3;
+        const uint16_t tickCol = (style == 6) ? 0x1555 : 0x52AA;
+        if (style == 6) {
+          // Тонкая рамка вакуумной колбы VFD вокруг дорожек
+          gfx->drawRoundRect(28, 16, 390, 36, 4, 0x1492);
+          gfx->drawRoundRect(28, 90, 390, 36, 4, 0x1492);
+        }
+        gfx->setTextColor(txtCol);
+        gfx->setCursor(14, 22);  gfx->print("L");
+        gfx->setCursor(14, 112); gfx->print("R");
+
+        const char* labels[] = {"-40", "-30", "-20", "-15", "-10", "-6", "-3", "0", "+3", "+6 dB"};
+        const int16_t posX[] = {32, 74, 116, 158, 200, 244, 282, 320, 352, 384};
+        for (uint8_t i = 0; i < 10; ++i) {
+          gfx->setCursor(posX[i], 67);
+          gfx->print(labels[i]);
+          gfx->drawFastVLine(posX[i] + 4, 56, 5, tickCol);
+          gfx->drawFastVLine(posX[i] + 4, 81, 5, tickCol);
+        }
+      }
     }
   } else {
     for (uint8_t ch = 0; ch < 2; ++ch) {
@@ -494,22 +572,23 @@ void VuRenderer::_initBarsStatic() {
       if (!gfx) continue;
       gfx->setFont();
       gfx->setTextSize(2);
-      gfx->setTextColor(0x9CD3);
-      gfx->setCursor(114, 72);
+      gfx->setTextColor(style == 5 ? 0x2F48 : 0x9CD3);
+      gfx->setCursor(114, 68);
       gfx->print(ch == 0 ? "L" : "R");
       gfx->setTextSize(1);
-      gfx->setCursor(26, 152);
-      gfx->print("-30   -20   -10   -3   0  +3");
+      gfx->setCursor(24, 150);
+      gfx->print("-30  -20  -10  -5  0  +3 +6dB");
     }
   }
   _barsInitialized = true;
 }
 
+
 void VuRenderer::_renderBarsFrame(float lvlL, float lvlR, float peakL, float peakR) {
   static uint16_t prevSegCol[2][48];
   static uint8_t  prevStyle = 255;
 
-  const uint8_t style = g_settings.barStyleIdx % 5;
+  const uint8_t style = g_settings.barStyleIdx % 7;
   bool fullBarPass = false;
   if (!_barsInitialized || prevStyle != style) {
     _initBarsStatic();
@@ -527,19 +606,26 @@ void VuRenderer::_renderBarsFrame(float lvlL, float lvlR, float peakL, float pea
     colLow = 0x27E8; colMid = 0xFDE0; colHigh = 0xF800; colOff = 0x0841;
   } else if (style == 4) {
     colLow = 0x3DDF; colMid = 0x867F; colHigh = 0xF800; colOff = 0x10C4;
+  } else if (style == 5) {
+    colLow = 0x2F48; colMid = 0xFD20; colHigh = 0xFD20; colOff = 0x2104;
+  } else if (style == 6) {
+    // Настоящий VFD: бирюзово-мятный люминофор и кораллово-красная перегрузка (> 0 дБ)
+    colLow = 0x27FB; colMid = 0x27FB; colHigh = 0xF9C7; colOff = 0x01C4;
   }
 
-  const uint8_t numSegs = (style == 3) ? 48 : 28;
-  const uint8_t gapPx   = (style == 3) ? 1  : 2;
+
+  const uint8_t numSegs = (style == 3) ? 48 : (style == 5 ? 44 : 28);
+  const uint8_t gapPx   = (style == 3 || style == 5) ? 1 : 2;
   const float lvls[2]   = {lvlL, lvlR};
   const float pks[2]    = {peakL, peakR};
 
   const bool isStereo = (g_display.type() == DISP_SINGLE_NV3007);
   const int16_t bx    = isStereo ? 32  : 24;
   const int16_t bw    = isStereo ? 382 : 192;
-  const int16_t bh    = 28;
-  const int16_t by[2] = { static_cast<int16_t>(isStereo ? 20 : 106),
-                          static_cast<int16_t>(isStereo ? 94 : 106) };
+  const int16_t bh    = (isStereo && style == 5) ? 21 : 28;
+  const int16_t by[2] = { static_cast<int16_t>(isStereo ? (style == 5 ? 12 : 20) : 106),
+                          static_cast<int16_t>(isStereo ? (style == 5 ? 108 : 94) : 106) };
+
 
   const float segStep = static_cast<float>(bw) / numSegs;
   const int16_t segW  = max<int16_t>(1, static_cast<int16_t>(segStep) - gapPx);
@@ -597,11 +683,26 @@ void VuRenderer::_renderBarsFrame(float lvlL, float lvlR, float peakL, float pea
         if (prevSegCol[ch][s] == c) continue;
         prevSegCol[ch][s] = c;
 
-        const size_t totalPix = static_cast<size_t>(segW) * bh;
-        for (size_t i = 0; i < totalPix; ++i) _patchBuf[i] = c;
+        if (style == 6) {
+          const uint16_t meshCol = blendRGB565(0x00C2, c, 0.72f);
+          const uint16_t wireCol = blendRGB565(0x00C2, c, 0.55f);
+          for (int16_t y = 0; y < bh; ++y) {
+            uint16_t* row = _patchBuf + static_cast<size_t>(y) * segW;
+            const bool isWire = (y == 7 || y == bh - 8);
+            for (int16_t x = 0; x < segW; ++x) {
+              if (isWire) row[x] = wireCol;
+              else if (((x + y) & 1) == 0) row[x] = meshCol;
+              else row[x] = c;
+            }
+          }
+        } else {
+          const size_t totalPix = static_cast<size_t>(segW) * bh;
+          for (size_t i = 0; i < totalPix; ++i) _patchBuf[i] = c;
+        }
 
         const int16_t sx = bx + static_cast<int16_t>(s * segStep);
         g_display.drawRGBBitmap(sx, by[ch], _patchBuf, segW, bh, target);
+
       }
     }
   }
@@ -706,6 +807,137 @@ void VuRenderer::_renderMagicEye(float lvlL, float lvlR, bool fullRedraw) {
   }
 }
 
+void VuRenderer::_renderSpectrum(bool fullRedraw) {
+  static uint8_t prevLit[28];
+  static int8_t  prevPk[28];
+  static uint8_t prevStyle = 255;
+
+  const uint8_t style = g_settings.specStyleIdx % 3;
+  const bool isStereo = (g_display.type() == DISP_SINGLE_NV3007);
+
+  // Палитры: 0 = VFD бирюза (как на фото), 1 = Classic LED, 2 = Warm Amber VFD
+  uint16_t bgCol   = (style == 0) ? 0x00A2 : (style == 2 ? 0x1020 : 0x0000);
+  uint16_t colLow  = (style == 0) ? 0x27FB : (style == 2 ? 0xFEA0 : 0x07E0);
+  uint16_t colHigh = (style == 0) ? 0x27FB : (style == 2 ? 0xFD20 : 0xF800);
+  uint16_t colOff  = (style == 0) ? 0x0244 : (style == 2 ? 0x28A0 : 0x10A2);
+  uint16_t colBase = (style == 0) ? 0xF986 : (style == 2 ? 0xF800 : 0x05E0); // Красная/зелёная база снизу
+  uint16_t colTop  = (style == 0) ? 0xDEFB : (style == 2 ? 0xFF73 : 0xFFE0); // Верхний маркер / пик
+
+  if (fullRedraw || !_specInitialized || prevStyle != style) {
+    g_display.fillScreen(bgCol);
+    memset(prevLit, 255, sizeof(prevLit));
+    memset(prevPk, -2, sizeof(prevPk));
+    prevStyle = style;
+    _specInitialized = true;
+
+    if (isStereo) {
+      Adafruit_GFX* gfx = g_display.getGfx(0);
+      if (gfx) {
+        // Рамка стеклянной колбы VFD
+        gfx->drawRoundRect(8, 6, 412, 130, 5, (style == 0) ? 0x1492 : 0x39E7);
+        // Верхний ряд белых/янтарных маркерных точек над каждой из 28 полос (как на фото)
+          // Верхний ряд белых/янтарных маркерных точек над каждой из 28 полос
+          for (uint8_t b = 0; b < 28; ++b) {
+            const int16_t bx = 20 + b * 14;
+            gfx->fillRect(bx + 2, 12, 6, 3, colTop);
+          }
+      }
+    }
+  }
+
+  const float* bL = g_audio.specBandsL();
+  const float* bR = g_audio.specBandsR();
+  const float* pL = g_audio.specPeaksL();
+  const float* pR = g_audio.specPeaksR();
+
+  if (isStereo) {
+    // Широкий NV3007: единый 28-полосный матричный VFD-анализатор (24 точки по высоте в каждом столбце)
+    constexpr uint8_t rows = 24;
+    constexpr int16_t cellW = 10, cellH = 3, stepY = 4, colH = rows * stepY + 6;
+    if (!_ensurePatchBuf(static_cast<size_t>(cellW) * colH)) return;
+
+    for (uint8_t b = 0; b < 28; ++b) {
+      const float val = max(bL[b], bR[b]);
+      const float pk  = max(pL[b], pR[b]);
+      const uint8_t litRows = static_cast<uint8_t>(lroundf(val * rows));
+      const int8_t  pkRow   = (pk > 0.03f) ? min<int8_t>(rows - 1, static_cast<int8_t>(lroundf(pk * rows) - 1)) : -1;
+
+      if (prevLit[b] == litRows && prevPk[b] == pkRow) continue;
+      prevLit[b] = litRows;
+      prevPk[b]  = pkRow;
+
+      // Заполняем буфер одного столбца (10 x 102 px)
+      for (size_t i = 0; i < static_cast<size_t>(cellW) * colH; ++i) _patchBuf[i] = bgCol;
+
+      // Рисуем 24 матричных сегмента снизу вверх (с эффектом сетки VFD)
+      for (uint8_t r = 0; r < rows; ++r) {
+        const int16_t ry = (rows - 1 - r) * stepY;
+        const bool isOn = (r < litRows);
+        const bool isPk = (static_cast<int8_t>(r) == pkRow);
+        uint16_t c = colOff;
+        if (isPk) c = colTop;
+        else if (isOn) c = (r >= 19) ? colHigh : colLow;
+
+        for (int16_t dy = 0; dy < cellH; ++dy) {
+          uint16_t* rowPtr = _patchBuf + static_cast<size_t>(ry + dy) * cellW;
+          for (int16_t dx = 0; dx < cellW; ++dx) {
+            // Внутри VFD-точки делаем лёгкую пиксельную структуру (через 1 пиксель)
+            rowPtr[dx] = ((dx & 1) == 0) ? c : blendRGB565(bgCol, c, 0.65f);
+          }
+        }
+      }
+      // Красная/цветная базовая полоска в самом низу столбца (как на фото)
+      const int16_t baseY = rows * stepY + 2;
+      for (int16_t dy = 0; dy < 3; ++dy) {
+        uint16_t* rowPtr = _patchBuf + static_cast<size_t>(baseY + dy) * cellW;
+        for (int16_t dx = 0; dx < cellW; ++dx) rowPtr[dx] = colBase;
+      }
+
+        g_display.drawRGBBitmap(20 + b * 14, 22, _patchBuf, cellW, colH, -1);
+      }
+    } else {
+    // Пара круглых GC9A01A: 14 полос левого канала на левом экране и 14 полос правого на правом
+    constexpr uint8_t rows = 20;
+    constexpr int16_t cellW = 9, cellH = 4, stepY = 6, colH = rows * stepY + 6;
+    if (!_ensurePatchBuf(static_cast<size_t>(cellW) * colH)) return;
+
+    for (uint8_t ch = 0; ch < 2; ++ch) {
+      const float* bArr = (ch == 0) ? bL : bR;
+      const float* pArr = (ch == 0) ? pL : pR;
+      for (uint8_t b = 0; b < 14; ++b) {
+        const uint8_t srcIdx = b * 2;
+        const uint8_t cacheIdx = ch * 14 + b;
+        const float val = max(bArr[srcIdx], bArr[srcIdx + 1]);
+        const float pk  = max(pArr[srcIdx], pArr[srcIdx + 1]);
+        const uint8_t litRows = static_cast<uint8_t>(lroundf(val * rows));
+        const int8_t  pkRow   = (pk > 0.03f) ? min<int8_t>(rows - 1, static_cast<int8_t>(lroundf(pk * rows) - 1)) : -1;
+
+        if (prevLit[cacheIdx] == litRows && prevPk[cacheIdx] == pkRow) continue;
+        prevLit[cacheIdx] = litRows;
+        prevPk[cacheIdx]  = pkRow;
+
+        for (size_t i = 0; i < static_cast<size_t>(cellW) * colH; ++i) _patchBuf[i] = bgCol;
+        for (uint8_t r = 0; r < rows; ++r) {
+          const int16_t ry = (rows - 1 - r) * stepY;
+          const bool isOn = (r < litRows);
+          const bool isPk = (static_cast<int8_t>(r) == pkRow);
+          uint16_t c = isPk ? colTop : (isOn ? (r >= 16 ? colHigh : colLow) : colOff);
+          for (int16_t dy = 0; dy < cellH; ++dy) {
+            uint16_t* rowPtr = _patchBuf + static_cast<size_t>(ry + dy) * cellW;
+            for (int16_t dx = 0; dx < cellW; ++dx) rowPtr[dx] = c;
+          }
+        }
+        const int16_t baseY = rows * stepY + 2;
+        for (int16_t dy = 0; dy < 3; ++dy) {
+          uint16_t* rowPtr = _patchBuf + static_cast<size_t>(baseY + dy) * cellW;
+          for (int16_t dx = 0; dx < cellW; ++dx) rowPtr[dx] = colBase;
+        }
+        g_display.drawRGBBitmap(38 + b * 12, 58, _patchBuf, cellW, colH, static_cast<int8_t>(ch));
+      }
+    }
+  }
+}
+
 void VuRenderer::render(float lvlL, float lvlR, float peakL, float peakR) {
   if (g_settings.viewMode == VIEW_ANALOG_NEEDLE) {
     constexpr float threshold = 0.0025f;
@@ -717,9 +949,11 @@ void VuRenderer::render(float lvlL, float lvlR, float peakL, float peakR) {
     }
   } else if (g_settings.viewMode == VIEW_SEGMENT_BARS) {
     _renderBarsFrame(lvlL, lvlR, peakL, peakR);
-  } else {
+  } else if (g_settings.viewMode == VIEW_MAGIC_EYE) {
     _renderMagicEye(lvlL, lvlR, false);
+  } else {
+    _renderSpectrum(false);
   }
-
 }
+
 

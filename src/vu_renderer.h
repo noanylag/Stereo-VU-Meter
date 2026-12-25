@@ -33,6 +33,7 @@ private:
   bool       _needleDrawn[2] = {false, false};
   bool       _barsInitialized = false;
   bool       _eyeInitialized  = false;
+  bool       _specInitialized = false;
   uint32_t   _eyeWarmupStartMs = 0;
 
   bool _ensurePatchBuf(size_t pixels);
@@ -44,7 +45,9 @@ private:
   void _initBarsStatic();
   void _renderBarsFrame(float lvlL, float lvlR, float peakL, float peakR);
   void _renderMagicEye(float lvlL, float lvlR, bool fullRedraw);
+  void _renderSpectrum(bool fullRedraw);
 };
+
 
 
 

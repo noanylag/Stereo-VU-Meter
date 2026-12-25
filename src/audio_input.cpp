@@ -1,7 +1,6 @@
-#include "web_setup.h"
-#include "config.h"
-#include "display_mgr.h"
 #include "audio_input.h"
+#include <driver/i2s_std.h>
+#include <math.h>
 #include <driver/i2s_std.h>
 #include <math.h>
 
@@ -9,14 +8,56 @@ AudioInput g_audio;
 
 namespace {
 i2s_chan_handle_t rx_chan = nullptr;
-}
 
+// Границы бинов БПФ (N=256) для 28 логарифмических полос (от баса к ВЧ)
+constexpr uint8_t BAND_BIN_START[28] = {
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18,
+  21, 24, 28, 32, 37, 43, 50, 58, 67, 77, 88, 100, 112, 120
+};
+constexpr uint8_t BAND_BIN_END[28] = {
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 15, 17, 20,
+  23, 27, 31, 36, 42, 49, 57, 66, 76, 87, 99, 111, 119, 127
+};
 
-namespace {
-constexpr i2s_port_t VU_I2S_PORT = I2S_NUM_0;
+void runFFT256(float* re, float* im) {
+  constexpr uint16_t N = 256;
+  uint16_t j = 0;
+  for (uint16_t i = 0; i < N; ++i) {
+    if (i < j) {
+      float tr = re[i]; re[i] = re[j]; re[j] = tr;
+      float ti = im[i]; im[i] = im[j]; im[j] = ti;
+    }
+    uint16_t m = N >> 1;
+    while (m >= 1 && j >= m) { j -= m; m >>= 1; }
+    j += m;
+  }
+  for (uint16_t len = 2; len <= N; len <<= 1) {
+    const float ang = -2.0f * 3.14159265f / len;
+    const float wLenR = cosf(ang);
+    const float wLenI = sinf(ang);
+    for (uint16_t i = 0; i < N; i += len) {
+      float wR = 1.0f, wI = 0.0f;
+      const uint16_t half = len >> 1;
+      for (uint16_t k = 0; k < half; ++k) {
+        const uint16_t u = i + k;
+        const uint16_t v = u + half;
+        const float tR = re[v] * wR - im[v] * wI;
+        const float tI = re[v] * wI + im[v] * wR;
+        re[v] = re[u] - tR;
+        im[v] = im[u] - tI;
+        re[u] += tR;
+        im[u] += tI;
+        const float nextR = wR * wLenR - wI * wLenI;
+        wI = wR * wLenI + wI * wLenR;
+        wR = nextR;
+      }
+    }
+  }
 }
+} // namespace
 
 void AudioInput::begin() {
+
   analogReadResolution(12);
   analogSetAttenuation(ADC_11db);
   pinMode(PIN_AUDIO_L, INPUT);
@@ -56,9 +97,10 @@ void AudioInput::setForceZero(bool mute) {
 void AudioInput::resetPeaks() {
   _agcPeak = 0.25f;
   _vuLevel[0] = _vuLevel[1] = 0.0f;
-  _peakHold[0] = _peakHold[1] = 0.0f;
-  _peakTime[0] = _peakTime[1] = millis();
+  _peakLevel[0] = _peakLevel[1] = 0.0f;
+  _peakHoldMs[0] = _peakHoldMs[1] = millis();
 }
+
 
 void AudioInput::_initI2S() {
   if (_i2sInstalled) return;
@@ -106,9 +148,13 @@ void AudioInput::_readAdcStereo(float& outL, float& outR) {
 
     const float acL = (rawL - _dcOffset[0]) / 2048.0f;
     const float acR = (rawR - _dcOffset[1]) / 2048.0f;
+    _fftBuf[0][_fftPos] = acL;
+    _fftBuf[1][_fftPos] = acR;
+    _fftPos = (_fftPos + 1) % FFT_N;
     sqL += acL * acL;
     sqR += acR * acR;
   }
+
   outL = sqrtf(sqL / samples);
   outR = sqrtf(sqR / samples);
 }
@@ -126,9 +172,13 @@ void AudioInput::_readI2sStereo(float& outL, float& outR) {
     for (size_t i = 0; i < frames; ++i) {
       const float l = static_cast<float>(buf[i * 2] >> 8) / 8388608.0f;
       const float r = static_cast<float>(buf[i * 2 + 1] >> 8) / 8388608.0f;
+      _fftBuf[0][_fftPos] = l;
+      _fftBuf[1][_fftPos] = r;
+      _fftPos = (_fftPos + 1) % FFT_N;
       sqL += l * l;
       sqR += r * r;
     }
+
     outL = sqrtf(sqL / frames);
     outR = sqrtf(sqR / frames);
   } else {
@@ -139,9 +189,13 @@ void AudioInput::_readI2sStereo(float& outL, float& outR) {
     for (size_t i = 0; i < frames; ++i) {
       const float l = static_cast<float>(buf[i * 2]) / 32768.0f;
       const float r = static_cast<float>(buf[i * 2 + 1]) / 32768.0f;
+      _fftBuf[0][_fftPos] = l;
+      _fftBuf[1][_fftPos] = r;
+      _fftPos = (_fftPos + 1) % FFT_N;
       sqL += l * l;
       sqR += r * r;
     }
+
     outL = sqrtf(sqL / frames);
     outR = sqrtf(sqR / frames);
   }
@@ -210,12 +264,56 @@ void AudioInput::update() {
     if (_vuLevel[ch] < 0.001f) _vuLevel[ch] = 0.0f;
 
     // Peak Hold (удержание пика 1.2 сек + плавное падение)
-    if (_vuLevel[ch] >= _peakHold[ch]) {
-      _peakHold[ch] = _vuLevel[ch];
-      _peakTime[ch] = now;
-    } else if (now - _peakTime[ch] > 1200) {
-      _peakHold[ch] = max(0.0f, _peakHold[ch] - 0.65f * dt);
+    if (_vuLevel[ch] >= _peakLevel[ch]) {
+      _peakLevel[ch] = _vuLevel[ch];
+      _peakHoldMs[ch] = now;
+    } else if (now - _peakHoldMs[ch] > 1200) {
+      _peakLevel[ch] = max(0.0f, _peakLevel[ch] - 0.65f * dt);
     }
+  }
+
+  if (g_settings.viewMode == VIEW_SPECTRUM) {
+    _computeSpectrum(dt, now);
   }
 }
 
+
+
+
+void AudioInput::_computeSpectrum(float dt, uint32_t now) {
+  static float re[FFT_N];
+  static float im[FFT_N];
+  const float trim = constrain(g_settings.gainTrim, 0.2f, 3.0f);
+  const float att = 1.0f - expf(-dt / 0.012f);
+  const float rel = 1.0f - expf(-dt / ((constrain(g_settings.fadeSpeedMs, 80, 800) / 1000.0f) * 0.55f));
+
+  for (uint8_t ch = 0; ch < 2; ++ch) {
+    for (uint16_t i = 0; i < FFT_N; ++i) {
+      const float win = 0.5f * (1.0f - cosf(2.0f * 3.14159265f * i / (FFT_N - 1)));
+      re[i] = _fftBuf[ch][(_fftPos + i) % FFT_N] * win;
+      im[i] = 0.0f;
+    }
+    runFFT256(re, im);
+
+    for (uint8_t b = 0; b < SPEC_BANDS; ++b) {
+      float maxMag = 0.0f;
+      for (uint8_t k = BAND_BIN_START[b]; k <= BAND_BIN_END[b]; ++k) {
+        const float mag = sqrtf(re[k] * re[k] + im[k] * im[k]) / (FFT_N * 0.25f);
+        if (mag > maxMag) maxMag = mag;
+      }
+      // Лёгкий подъём высоких частот для сбалансированного вида спектра + учёт чувствительности
+      const float tilt = 1.0f + (b * 0.045f);
+      float target = _forceZero ? 0.0f : constrain(powf(maxMag * trim * tilt, 0.65f), 0.0f, 1.0f);
+
+      const float coeff = (target >= _specVal[ch][b]) ? att : rel;
+      _specVal[ch][b] += (target - _specVal[ch][b]) * coeff;
+
+      if (_specVal[ch][b] >= _specPeak[ch][b]) {
+        _specPeak[ch][b] = _specVal[ch][b];
+        _specPeakMs[ch][b] = now;
+      } else if (now - _specPeakMs[ch][b] > 450) {
+        _specPeak[ch][b] = max(0.0f, _specPeak[ch][b] - dt * 1.4f);
+      }
+    }
+  }
+}
