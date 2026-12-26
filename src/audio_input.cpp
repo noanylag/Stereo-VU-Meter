@@ -213,39 +213,38 @@ void AudioInput::update() {
     else _readAdcStereo(rmsL, rmsR);
   }
 
-  // Подавление микрошума в паузе
-  const float noiseFloor = (_mode == IN_I2S_DIG) ? 0.0005f : 0.008f;
+  // Подавление собственного шума АЦП в тишине (чтобы АРУ не задирала шумовую полку)
+  const float noiseFloor = (_mode == IN_I2S_DIG) ? 0.0005f : 0.0065f;
   if (rmsL < noiseFloor) rmsL = 0.0f;
   if (rmsR < noiseFloor) rmsR = 0.0f;
 
   float target[2] = {0.0f, 0.0f};
   const float frameMax = max(rmsL, rmsR);
+  float activeGain = 1.0f;
 
   if (_mode == IN_ADC_AGC || (_mode == IN_I2S_DIG && g_settings.i2sUseAgc)) {
     if (frameMax > _agcPeak) {
-      _agcPeak += (frameMax - _agcPeak) * 0.18f;
+      _agcPeak += (frameMax - _agcPeak) * 0.22f;
     } else {
-      _agcPeak = max(0.06f, _agcPeak - 0.04f * dt);
+      _agcPeak = max(0.025f, _agcPeak - 0.04f * dt);
     }
-    const float gain = constrain(0.84f / _agcPeak, 0.5f, 14.0f);
-    target[0] = constrain(rmsL * gain, 0.0f, 1.0f);
-    target[1] = constrain(rmsR * gain, 0.0f, 1.0f);
+    activeGain = constrain(0.88f / _agcPeak, 0.5f, 32.0f);
+
   } else if (_mode == IN_ADC_LINE) {
-    // 0 дБ (~0.775 В RMS -> ~0.47 от половины шкалы 1.65 В)
-    target[0] = constrain(rmsL * 2.15f, 0.0f, 1.0f);
-    target[1] = constrain(rmsR * 2.15f, 0.0f, 1.0f);
+    activeGain = 6.5f;
   } else if (_mode == IN_ADC_SPK) {
-    // Выход усилителя (через делитель/ограничитель 10 кОм)
-    target[0] = constrain(rmsL * 1.15f, 0.0f, 1.0f);
-    target[1] = constrain(rmsR * 1.15f, 0.0f, 1.0f);
+    activeGain = 1.5f;
   } else {
-    // Точная цифровая шкала I2S (0 dBFS = 1.0)
-    target[0] = constrain(rmsL * 1.414f, 0.0f, 1.0f);
-    target[1] = constrain(rmsR * 1.414f, 0.0f, 1.0f);
+    activeGain = 1.414f;
   }
 
-  // Применяем пользовательскую подстройку чувствительности (20% .. 300%)
-  const float trim = constrain(g_settings.gainTrim, 0.2f, 3.0f);
+  target[0] = constrain(rmsL * activeGain, 0.0f, 1.0f);
+  target[1] = constrain(rmsR * activeGain, 0.0f, 1.0f);
+
+
+  // Применяем пользовательскую подстройку чувствительности (20% .. 800%)
+  const float trim = constrain(g_settings.gainTrim, 0.2f, 8.0f);
+
   target[0] = constrain(target[0] * trim, 0.0f, 1.0f);
   target[1] = constrain(target[1] * trim, 0.0f, 1.0f);
 
@@ -273,17 +272,15 @@ void AudioInput::update() {
   }
 
   if (g_settings.viewMode == VIEW_SPECTRUM) {
-    _computeSpectrum(dt, now);
+    _computeSpectrum(dt, now, activeGain);
   }
 }
 
-
-
-
-void AudioInput::_computeSpectrum(float dt, uint32_t now) {
+void AudioInput::_computeSpectrum(float dt, uint32_t now, float inputGain) {
   static float re[FFT_N];
   static float im[FFT_N];
-  const float trim = constrain(g_settings.gainTrim, 0.2f, 3.0f);
+  const float trim = constrain(g_settings.gainTrim, 0.2f, 8.0f);
+
   const float att = 1.0f - expf(-dt / 0.012f);
   const float rel = 1.0f - expf(-dt / ((constrain(g_settings.fadeSpeedMs, 80, 800) / 1000.0f) * 0.55f));
 
@@ -301,11 +298,15 @@ void AudioInput::_computeSpectrum(float dt, uint32_t now) {
         const float mag = sqrtf(re[k] * re[k] + im[k] * im[k]) / (FFT_N * 0.25f);
         if (mag > maxMag) maxMag = mag;
       }
-      // Лёгкий подъём высоких частот для сбалансированного вида спектра + учёт чувствительности
+       // Учитываем активное усиление входа (АРУ/LINE/SPK/I2S) + компенсацию распределения по 28 полосам (3.8f)
+      // Сбалансированный масштаб спектра (1.65f) и линейность (0.80f) без «потолка»
       const float tilt = 1.0f + (b * 0.045f);
-      float target = _forceZero ? 0.0f : constrain(powf(maxMag * trim * tilt, 0.65f), 0.0f, 1.0f);
+      const float scaledMag = maxMag * inputGain * trim * 1.65f * tilt;
+      float target = _forceZero ? 0.0f : constrain(powf(scaledMag, 0.80f), 0.0f, 1.0f);
+
 
       const float coeff = (target >= _specVal[ch][b]) ? att : rel;
+
       _specVal[ch][b] += (target - _specVal[ch][b]) * coeff;
 
       if (_specVal[ch][b] >= _specPeak[ch][b]) {

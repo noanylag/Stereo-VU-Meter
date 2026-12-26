@@ -4,13 +4,19 @@
 // ============================================================================
 // РАСПИНОВКА ESP32-S3-ZERO (совместима с вашей разводкой дисплея yoRadio)
 // ============================================================================
-#define PIN_SPI_MOSI    11
-#define PIN_SPI_SCLK    12
-#define PIN_CS_LEFT      8   // Левый GC9A01A или единственный NV3007
-#define PIN_CS_RIGHT    14   // Правый GC9A01A (не используется для NV3007)
-#define PIN_TFT_DC       9
-#define PIN_TFT_RST     10
-#define PIN_TFT_BL       7   // ШИМ подсветки
+// Дисплеи (общая шина SPI)
+constexpr int PIN_SPI_MOSI = 9;   // SDA
+constexpr int PIN_SPI_SCLK = 8;   // SCL
+constexpr int PIN_TFT_DC   = 11;  // DC
+constexpr int PIN_TFT_RST  = 10;  // RES
+constexpr int PIN_CS_LEFT  = 12;  // CS (левый GC9A01A или единственный NV3007)
+constexpr int PIN_CS_RIGHT = 14;  // CS правого GC9A01A
+constexpr int PIN_TFT_BL   = 13;  // BL (ШИМ подсветки)
+
+// Внешнее управление (от усилителя / контроллера)
+constexpr int PIN_EXT_DIM  = 3;   // Внешний диммер яркости (0..3.3 В или День/Ночь)
+constexpr int PIN_EXT_STBY = 7;   // Внешний сигнал Standby / Mute
+
 
 // Аналоговый аудиовход (ADC1)
 #define PIN_AUDIO_L      1
@@ -23,12 +29,14 @@
 
 // Кнопки управления (замыкание на GND)
 #define PIN_BTN_MODE     4   // Стрелки <-> Дорожки (удержание на старте: тип экрана)
-#define PIN_BTN_SKIN     5   // Перебор скинов (удержание на старте: Wi-Fi Setup)
+#define PIN_BTN_SKIN     5   // Перебор скинов
 #define PIN_BTN_SENS     6   // Вход/Чувствительность (удержание: яркость)
+#define PIN_BTN_WIFI    18   // Отдельная кнопка входа в Wi-Fi Setup (на старте или удержание 1.5 с)
+
 
 // Внешнее управление от усилителя / Arduino
-#define PIN_EXT_DIM      3   // Внешний диммер (аналог 0-3.3В или День/Ночь)
-#define PIN_EXT_STBY    13   // Внешний Standby / Mute
+//#define PIN_EXT_DIM      3   // Внешний диммер (аналог 0-3.3В или День/Ночь)
+//#define PIN_EXT_STBY    13   // Внешний Standby / Mute
 
 // ============================================================================
 // КОНСТАНТЫ РАЗМЕРОВ И ФАЙЛОВОЙ СИСТЕМЫ

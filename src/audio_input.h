@@ -40,7 +40,8 @@ private:
   float _specVal[2][SPEC_BANDS]  = {};
   float _specPeak[2][SPEC_BANDS] = {};
   uint32_t _specPeakMs[2][SPEC_BANDS] = {};
-  void _computeSpectrum(float dt, uint32_t now);
+  void _computeSpectrum(float dt, uint32_t now, float inputGain);
+
 
   uint32_t _lastStepMs   = 0;
 

@@ -67,6 +67,8 @@ struct ButtonState {
 ButtonState btnMode{PIN_BTN_MODE};
 ButtonState btnSkin{PIN_BTN_SKIN};
 ButtonState btnSens{PIN_BTN_SENS};
+ButtonState btnWifi{PIN_BTN_WIFI};
+
 
 bool isStandbyActive() {
   if (g_settings.stbyPolarity == STBY_OFF) return false;
@@ -128,8 +130,10 @@ void setup() {
   pinMode(PIN_BTN_MODE, INPUT_PULLUP);
   pinMode(PIN_BTN_SKIN, INPUT_PULLUP);
   pinMode(PIN_BTN_SENS, INPUT_PULLUP);
+  pinMode(PIN_BTN_WIFI, INPUT_PULLUP);
   pinMode(PIN_EXT_STBY, INPUT_PULLUP);
   pinMode(PIN_EXT_DIM, INPUT);
+
 
   loadSettings();
 
@@ -153,10 +157,11 @@ void setup() {
 
   g_display.begin(static_cast<DisplayType>(g_settings.displayType));
 
-  // Проверка удержания BTN_SKIN на старте -> запуск Wi-Fi портала настройки
-  if (digitalRead(PIN_BTN_SKIN) == LOW) {
+  // Проверка нажатия BTN_WIFI на старте -> запуск Wi-Fi портала настройки
+  if (digitalRead(PIN_BTN_WIFI) == LOW) {
     startWebSetupPortal(); // Блокирующий режим до перезагрузки из браузера
   }
+
 
   // Стартовая заставка NoanyLag с плавным появлением (300 мс)
   g_renderer.showBootLogo();
@@ -243,7 +248,12 @@ void loop() {
     g_display.fadeBrightnessTo(computeTargetBrightnessPwm(), 200);
   }
 
+  if (pollButton(btnWifi, now) == 2) {
+    startWebSetupPortal(); // Вход в Wi-Fi Setup по удержанию кнопки на 1 сек в любой момент
+  }
+
   // 3. Обновление внешнего диммера (раз в 50 мс)
+
   if (g_settings.brightnessMode == BL_EXT && (now - lastDimPollMs >= 50)) {
     lastDimPollMs = now;
     g_display.setBrightnessImmediate(computeTargetBrightnessPwm());

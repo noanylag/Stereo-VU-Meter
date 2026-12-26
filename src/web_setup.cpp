@@ -5,14 +5,13 @@
 #include "vu_renderer.h"
 #include <WiFi.h>
 
-#include <DNSServer.h>
 #include <WebServer.h>
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 
 namespace {
-DNSServer dnsServer;
 WebServer server(80);
+
 
 File uploadFile;
 String uploadTargetDir;
@@ -29,9 +28,12 @@ h2{color:#f5b041;margin-bottom:6px}
 .card{background:#202020;border:1px solid #333;border-radius:8px;padding:12px;margin-bottom:14px}
 label{display:block;margin:8px 0 4px;font-size:13px;color:#bbb}
 select,input,button{width:100%;padding:8px;border-radius:5px;border:1px solid #444;background:#2a2a2a;color:#fff;box-sizing:border-box}
-button{background:#b83227;border:none;font-weight:bold;margin-top:10px;cursor:pointer}
+button{background:#b83227;border:1px solid rgba(255,255,255,0.18);font-weight:bold;margin-top:10px;cursor:pointer;box-shadow:0 3px 0 #111;transition:transform 0.06s,background-color 0.15s,box-shadow 0.06s;-webkit-tap-highlight-color:transparent;user-select:none}
+button:active,button.pressed{transform:translateY(3px) scale(0.96);box-shadow:0 0 0 #111,0 0 14px rgba(255,255,255,0.5);border-color:#fff;filter:brightness(1.3)}
+button.clicked{background:#2ea043 !important;border-color:#7ee787 !important;box-shadow:0 3px 0 #165923,0 0 12px rgba(46,160,67,0.75) !important}
 button.sec{background:#3a6ea5}
 .row{display:flex;gap:8px;align-items:flex-end}.row>div{flex:1}
+
 .file-item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #333;font-size:13px;word-break:break-all}
 .file-btns{display:flex;gap:6px;flex-shrink:0}
 .file-btns button{width:auto;margin:0;padding:6px 10px;font-size:12px}
@@ -77,7 +79,7 @@ button.sec{background:#3a6ea5}
   <option value="3">I2S DIG (Цифровой вход)</option>
 </select>
 <label>Чувствительность входа: <b id="gainlbl" style="color:#f5b041">100% (0.0 дБ)</b></label>
-<input type="range" id="gain" min="20" max="300" step="5" value="100" oninput="liveGain()">
+<input type="range" id="gain" min="20" max="800" step="10" value="100" oninput="liveGain()">
 <label>Время спада стрелки (Fade Speed): <b id="fadelbl" style="color:#5dade2">280 мс</b></label>
 <input type="range" id="fade" min="80" max="800" step="10" value="280" oninput="liveGain()">
 <label>Дежурный 1-й сегмент дорожек в тишине</label>
@@ -102,14 +104,18 @@ button.sec{background:#3a6ea5}
 
 <div class="card">
 <b>2. Загрузка подложек (.rgb565 LE)</b>
+<div style="font-size:11.5px;color:#f5b041;margin-top:3px">Если кнопка выбора файла не нажимается во всплывающем окне Wi-Fi — откройте <b>192.168.4.1</b> в Chrome / Safari.</div>
 <label>Папка назначения</label>
+
 <select id="dir">
 <option value="/skins/round">/skins/round (240x240 = 115200 байт)</option>
 <option value="/skins/stereo">/skins/stereo (428x142 = 121552 байт)</option>
 <option value="/skins/bars">/skins/bars (фон дорожек)</option>
 </select>
-<label>Выберите файл .rgb565</label>
-<input type="file" id="finput" accept=".rgb565">
+<label>Выберите файл .rgb565 или .cfg</label>
+<input type="file" id="finput" accept=".rgb565,.cfg">
+
+
 <button class="sec" id="upbtn" onclick="uploadSkin()">Загрузить скин</button>
 <div id="upstat" style="margin-top:8px;font-size:13px;font-weight:bold;"></div>
 </div>
@@ -149,13 +155,10 @@ button.sec{background:#3a6ea5}
 
 <button onclick="saveAndReboot()">Сохранить всё и перезагрузить</button>
 
-
-
-
-
 <script>
 async function loadState(){
   const r = await fetch('/api/state'); const d = await r.json();
+
   document.getElementById('info').innerText = `LittleFS: занято ${(d.used/1024).toFixed(0)} КБ из ${(d.total/1024).toFixed(0)} КБ`;
   document.getElementById('disp').value = d.disp;
   document.getElementById('flip').value = d.flip ? 1 : 0;
@@ -173,8 +176,13 @@ async function loadState(){
   const fl = document.getElementById('flist'); fl.innerHTML = '';
 
    d.files.forEach(f=>{
-    fl.innerHTML += `<div class="file-item"><span>${f.path} (${f.size} Б)</span><div class="file-btns"><button class="sec" onclick="openCfg('${f.path}')">Настроить</button><button class="btn-del" onclick="delFile('${f.path}')">Удалить</button></div></div>`;
+    const isRgb = f.path.endsWith('.rgb565');
+    const cfgBtn = isRgb ? `<button class="sec" onclick="openCfg('${f.path}')">Настроить</button>` : '';
+    const dlBtn = `<button style="background:#238636" onclick="location.href='/api/download?path='+encodeURIComponent('${f.path}')">Скачать</button>`;
+    fl.innerHTML += `<div class="file-item"><span>${f.path} (${f.size} Б)</span><div class="file-btns">${cfgBtn}${dlBtn}<button class="btn-del" onclick="delFile('${f.path}')">Удалить</button></div></div>`;
   });
+
+
 }
 let curSkinPath = '';
 async function openCfg(path){
@@ -249,14 +257,16 @@ async function saveAndReboot(){
   alert('Все настройки сохранены. Перезагрузка...');
 }
 
+let isUploading = false;
 setInterval(async ()=>{
+  if (isUploading) return;
   try{
     const r = await fetch('/api/lvl');
     const v = await r.json();
     document.getElementById('barL').style.width = Math.min(100, Math.round(v.l * 100)) + '%';
     document.getElementById('barR').style.width = Math.min(100, Math.round(v.r * 100)) + '%';
   }catch(e){}
-}, 120);
+}, 450);
 
 function uploadSkin(){
   const inp = document.getElementById('finput');
@@ -270,12 +280,16 @@ function uploadSkin(){
   fd.append('dir', dir);
   fd.append('file', file, file.name);
 
+  isUploading = true;
   btn.disabled = true;
   st.style.color = '#5dade2';
   st.innerText = 'Загрузка... 0%';
 
   const xhr = new XMLHttpRequest();
-  xhr.open('POST', '/api/upload', true);
+  xhr.open('POST', '/api/upload?dir=' + encodeURIComponent(dir), true);
+  xhr.setRequestHeader('X-Target-Dir', dir);
+
+
 
   xhr.upload.onprogress = (e) => {
     if(e.lengthComputable){
@@ -285,6 +299,7 @@ function uploadSkin(){
   };
 
   xhr.onload = () => {
+    isUploading = false;
     btn.disabled = false;
     if(xhr.status === 200){
       st.style.color = '#58d68d';
@@ -298,6 +313,7 @@ function uploadSkin(){
   };
 
   xhr.onerror = () => {
+    isUploading = false;
     btn.disabled = false;
     st.style.color = '#ec7063';
     st.innerText = '✖ Ошибка соединения с платой';
@@ -305,6 +321,7 @@ function uploadSkin(){
 
   xhr.send(fd);
 }
+
 
 async function sendBtn(cmd){
   const r = await fetch('/api/btn?cmd=' + cmd);
@@ -315,28 +332,40 @@ async function delFile(path){
   await fetch('/api/delete?path=' + encodeURIComponent(path));
   loadState();
 }
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest('button');
+  if(!b) return;
+  b.classList.add('pressed', 'clicked');
+  if(navigator.vibrate) navigator.vibrate(25);
+  setTimeout(() => b.classList.remove('pressed'), 140);
+  setTimeout(() => b.classList.remove('clicked'), 450);
+});
 loadState();
 
 </script></body></html>
 )rawliteral";
 
-void appendFiles(const char* dirPath, JsonArray& arr) {
+void appendFilesStr(const char* dirPath, String& out, bool& first) {
+
   File dir = LittleFS.open(dirPath);
   if (!dir || !dir.isDirectory()) return;
   File f = dir.openNextFile();
   while (f) {
     if (!f.isDirectory()) {
       String p = String(f.name());
-      if (!p.endsWith(".rgb565")) { f = dir.openNextFile(); continue; }
-      JsonObject obj = arr.add<JsonObject>();
-      if (!p.startsWith("/")) p = String(dirPath) + "/" + p;
-      obj["path"] = p;
-      obj["size"] = f.size();
+      if (p.endsWith(".rgb565") || p.endsWith(".cfg")) {
+        if (!p.startsWith("/")) p = String(dirPath) + "/" + p;
+
+        if (!first) out += ",";
+        first = false;
+        out += "{\"path\":\"" + p + "\",\"size\":" + String(f.size()) + "}";
+      }
     }
     f = dir.openNextFile();
   }
 }
 } // namespace
+
 
 void startWebSetupPortal() {
   WiFi.disconnect(true);
@@ -347,7 +376,6 @@ void startWebSetupPortal() {
   delay(100);
 
 
-  // Выводим адрес на экран
   g_display.fillScreen(0x0000);
   g_display.setBrightnessImmediate(220);
   Adafruit_GFX* gfx = g_display.getGfx(0);
@@ -355,51 +383,51 @@ void startWebSetupPortal() {
     gfx->setFont();
     gfx->setTextSize(2);
     gfx->setTextColor(0xFEA0);
-    gfx->setCursor(20, 40);
+    gfx->setCursor(20, 32);
     gfx->println("Wi-Fi Setup:");
     gfx->setTextColor(0xFFFF);
-    gfx->setCursor(20, 70);
+    gfx->setCursor(20, 62);
     gfx->println("VU-Meter-Setup");
-    gfx->setCursor(20, 100);
+    gfx->setCursor(20, 92);
     gfx->println("192.168.4.1");
   }
-
-  dnsServer.start(53, "*", IPAddress(192, 168, 4, 1));
-
-  server.on("/", HTTP_GET, []() {
-    server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
-  });
-  server.onNotFound([]() {
-    server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/", true);
-    server.send(302, "text/plain", "");
-  });
-
+  if (!LittleFS.begin(true)) {
+    LittleFS.format();
+    LittleFS.begin(true);
+  }
+  LittleFS.mkdir("/skins");
+  LittleFS.mkdir("/skins/round");
+  LittleFS.mkdir("/skins/stereo");
+  LittleFS.mkdir("/skins/bars");
 
   g_audio.begin();
   g_renderer.begin();
 
+  WiFi.setSleep(false);
+  server.on("/", HTTP_GET, []() {
+    server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
+  });
+
   server.on("/api/state", HTTP_GET, []() {
-    JsonDocument doc;
-    doc["used"] = LittleFS.usedBytes();
-    doc["total"] = LittleFS.totalBytes();
-    doc["disp"] = g_settings.displayType;
-    doc["flip"] = g_settings.screenFlip180;
-    doc["i2s32"] = g_settings.i2s32Bit;
-    doc["i2sagc"] = g_settings.i2sUseAgc;
-    doc["dim"] = g_settings.extDimType;
-    doc["stby"] = g_settings.stbyPolarity;
-    doc["inmode"] = g_settings.inputMode;
-    doc["gain"] = g_settings.gainTrim;
-    doc["fade"] = g_settings.fadeSpeedMs;
-    doc["baridle"] = g_settings.barIdleDot;
-
-    JsonArray files = doc["files"].to<JsonArray>();
-
-    appendFiles("/skins/round", files);
-    appendFiles("/skins/stereo", files);
-    appendFiles("/skins/bars", files);
-    String out;
-    serializeJson(doc, out);
+    String out = "{";
+    out += "\"used\":" + String(LittleFS.usedBytes()) + ",";
+    out += "\"total\":" + String(LittleFS.totalBytes()) + ",";
+    out += "\"disp\":" + String(g_settings.displayType) + ",";
+    out += "\"flip\":" + String(g_settings.screenFlip180 ? 1 : 0) + ",";
+    out += "\"i2s32\":" + String(g_settings.i2s32Bit ? 1 : 0) + ",";
+    out += "\"i2sagc\":" + String(g_settings.i2sUseAgc ? 1 : 0) + ",";
+    out += "\"dim\":" + String(g_settings.extDimType) + ",";
+    out += "\"stby\":" + String(g_settings.stbyPolarity) + ",";
+    out += "\"inmode\":" + String(g_settings.inputMode) + ",";
+    out += "\"gain\":" + String(g_settings.gainTrim, 2) + ",";
+    out += "\"fade\":" + String(g_settings.fadeSpeedMs) + ",";
+    out += "\"baridle\":" + String(g_settings.barIdleDot ? "true" : "false") + ",";
+    out += "\"files\":[";
+    bool first = true;
+    appendFilesStr("/skins/round", out, first);
+    appendFilesStr("/skins/stereo", out, first);
+    appendFilesStr("/skins/bars", out, first);
+    out += "]}";
     server.send(200, "application/json", out);
   });
 
@@ -413,7 +441,7 @@ void startWebSetupPortal() {
       g_settings.inputMode = server.arg("inmode").toInt();
       g_audio.setMode(static_cast<InputSourceMode>(g_settings.inputMode));
     }
-    if (server.hasArg("gain"))    g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 3.0f);
+   if (server.hasArg("gain"))    g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 8.0f);
     if (server.hasArg("fade"))    g_settings.fadeSpeedMs  = constrain(server.arg("fade").toInt(), 80, 800);
     if (server.hasArg("baridle")) g_settings.barIdleDot   = server.arg("baridle").toInt() != 0;
     if (server.hasArg("flip")) {
@@ -425,7 +453,7 @@ void startWebSetupPortal() {
   });
 
   server.on("/api/live", HTTP_GET, []() {
-    if (server.hasArg("gain"))    g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 3.0f);
+    if (server.hasArg("gain"))    g_settings.gainTrim     = constrain(server.arg("gain").toFloat(), 0.2f, 8.0f);
     if (server.hasArg("fade"))    g_settings.fadeSpeedMs  = constrain(server.arg("fade").toInt(), 80, 800);
     if (server.hasArg("baridle")) g_settings.barIdleDot   = server.arg("baridle").toInt() != 0;
     if (server.hasArg("flip")) {
@@ -464,6 +492,26 @@ void startWebSetupPortal() {
     }
     server.send(200, "text/plain", "Deleted");
   });
+
+  server.on("/api/download", HTTP_GET, []() {
+    if (!server.hasArg("path")) {
+      server.send(400, "text/plain", "Missing path");
+      return;
+    }
+    String p = server.arg("path");
+    if (!LittleFS.exists(p)) {
+      server.send(404, "text/plain", "File not found");
+      return;
+    }
+    File f = LittleFS.open(p, "r");
+    String fname = p;
+    int slash = fname.lastIndexOf('/');
+    if (slash >= 0) fname = fname.substring(slash + 1);
+    server.sendHeader("Content-Disposition", "attachment; filename=\"" + fname + "\"");
+    server.streamFile(f, "application/octet-stream");
+    f.close();
+  });
+
 
   server.on("/api/getcfg", HTTP_GET, []() {
     String rgbPath = server.arg("path");
@@ -514,14 +562,16 @@ void startWebSetupPortal() {
     }
     f.print(server.arg("plain"));
     f.close();
+    g_renderer.applyCurrentMode(); // Сразу перерисовываем стрелку с новыми координатами на экране!
     server.send(200, "text/plain", "Параметры стрелки сохранены!");
   });
 
-
   static size_t lastUploadedBytes = 0;
   static String lastUploadErr;
+  static bool isCfgUpload = false;
 
   server.on("/api/upload", HTTP_POST, []() {
+
     if (uploadOk) {
       server.send(200, "text/plain", "Файл успешно загружен (" + String(lastUploadedBytes) + " Б)!");
     } else {
@@ -532,7 +582,10 @@ void startWebSetupPortal() {
     if (up.status == UPLOAD_FILE_START) {
       uploadOk = false;
       lastUploadedBytes = 0;
-      uploadTargetDir = server.hasArg("dir") ? server.arg("dir") : "/skins/stereo";
+      if (server.hasHeader("X-Target-Dir")) uploadTargetDir = server.header("X-Target-Dir");
+      else if (server.hasArg("dir"))        uploadTargetDir = server.arg("dir");
+      else                                  uploadTargetDir = "/skins/stereo";
+
       if (uploadTargetDir != "/skins/round" && uploadTargetDir != "/skins/stereo" && uploadTargetDir != "/skins/bars") {
         uploadTargetDir = "/skins/stereo";
       }
@@ -540,13 +593,17 @@ void startWebSetupPortal() {
       String fname = up.filename;
       int slash = fname.lastIndexOf('/');
       if (slash >= 0) fname = fname.substring(slash + 1);
+      int colon = fname.lastIndexOf(':');
+      if (colon >= 0) fname = fname.substring(colon + 1);
 
-      if (!fname.endsWith(".rgb565")) {
-        lastUploadErr = "Ошибка: нужен файл .rgb565";
+
+      isCfgUpload = fname.endsWith(".cfg");
+      if (!fname.endsWith(".rgb565") && !isCfgUpload) {
+        lastUploadErr = "Ошибка: нужен файл .rgb565 или .cfg";
         return;
       }
 
-      expectedUploadSize = (uploadTargetDir == "/skins/round") ? ROUND_BYTES : STEREO_BYTES;
+      expectedUploadSize = isCfgUpload ? 0 : ((uploadTargetDir == "/skins/round") ? ROUND_BYTES : STEREO_BYTES);
       String fullPath = uploadTargetDir + "/" + fname;
       uploadFile = LittleFS.open(fullPath, "w");
       if (!uploadFile) lastUploadErr = "Ошибка открытия файла в LittleFS";
@@ -558,16 +615,25 @@ void startWebSetupPortal() {
       if (uploadFile) {
         uploadFile.close();
 
-        if (lastUploadedBytes == expectedUploadSize) {
+        if ((isCfgUpload && lastUploadedBytes > 0 && lastUploadedBytes <= 4096) ||
+            (!isCfgUpload && (lastUploadedBytes == expectedUploadSize || (uploadTargetDir == "/skins/bars" && lastUploadedBytes > 0)))) {
           uploadOk = true;
+          if (isCfgUpload) g_renderer.applyCurrentMode();
         } else {
           LittleFS.remove(uploadTargetDir + "/" + up.filename);
           lastUploadErr = "Неверный размер: получено " + String(lastUploadedBytes) +
                           " Б, нужно " + String(expectedUploadSize) + " Б";
         }
       }
+    } else if (up.status == UPLOAD_FILE_ABORTED) {
+      if (uploadFile) {
+        uploadFile.close();
+        LittleFS.remove(uploadTargetDir + "/" + up.filename);
+      }
+      lastUploadErr = "Загрузка прервана (обрыв соединения)";
     }
   });
+
 
 
   server.on("/api/btn", HTTP_GET, []() {
@@ -611,18 +677,47 @@ void startWebSetupPortal() {
   server.collectHeaders(headerKeys, 1);
   server.begin();
 
+    // Ждём отпускания кнопки входа перед опросом выхода
+    while (digitalRead(PIN_BTN_WIFI) == LOW) {
+      delay(10);
+    }
+    delay(50);
+
     uint32_t lastPreviewMs = 0;
-    bool previewActive = false;
+    uint32_t btnLowStart = 0;
+    bool clientConnected = false;
+
     while (true) {
-      dnsServer.processNextRequest();
       server.handleClient();
       g_audio.update();
-      if (server.uri() == "/api/btn" || server.uri() == "/api/savecfg") previewActive = true;
-      if (previewActive && (millis() - lastPreviewMs >= 40)) {
+
+      // Повторное короткое нажатие GPIO 18 -> выход из точки доступа и полное отключение Wi-Fi
+      if (digitalRead(PIN_BTN_WIFI) == LOW) {
+        if (btnLowStart == 0) btnLowStart = millis();
+        else if (millis() - btnLowStart >= 50) {
+          while (digitalRead(PIN_BTN_WIFI) == LOW) delay(10); // Ждём отпускания
+          server.stop();
+          WiFi.softAPdisconnect(true);
+          WiFi.mode(WIFI_OFF);
+          saveSettings();
+          g_renderer.scanSkins();
+          g_renderer.applyCurrentMode();
+          return;
+        }
+      } else {
+        btnLowStart = 0;
+      }
+
+      if (!clientConnected && WiFi.softAPgetStationNum() > 0) {
+        clientConnected = true;
+        g_renderer.applyCurrentMode();
+      }
+
+      // Не нагружаем SPI отрисовкой, пока идёт загрузка файла по Wi-Fi
+      if (clientConnected && !uploadFile && (millis() - lastPreviewMs >= 80)) {
         lastPreviewMs = millis();
         g_renderer.render(g_audio.levelL(), g_audio.levelR(), g_audio.peakL(), g_audio.peakR());
       }
-      delay(1);
+      delay(2);
     }
-
 }
