@@ -12,9 +12,9 @@ Preferences prefs;
 
 void loadSettings() {
   prefs.begin("noanylag_vu", true);
-  g_settings.displayType    = prefs.getUChar("disp", DISP_SINGLE_NV3007);
-  g_settings.viewMode       = prefs.getUChar("view", VIEW_ANALOG_NEEDLE);
-  g_settings.inputMode      = prefs.getUChar("in", IN_ADC_AGC);
+  g_settings.displayType    = prefs.getUChar("disp", OPT_DEF_DISPLAY);
+  g_settings.viewMode       = prefs.getUChar("view", OPT_DEF_VIEW_MODE);
+  g_settings.inputMode      = prefs.getUChar("in", OPT_DEF_INPUT_MODE);
   g_settings.brightnessMode = prefs.getUChar("bl", BL_100);
   g_settings.roundSkinIdx   = prefs.getUChar("rSkin", 0);
   g_settings.stereoSkinIdx  = prefs.getUChar("sSkin", 0);
@@ -25,12 +25,13 @@ void loadSettings() {
   g_settings.stbyPolarity   = prefs.getUChar("stbyPol", STBY_ACTIVE_LOW);
   g_settings.i2s32Bit       = prefs.getBool("i2s32", true);
   g_settings.i2sUseAgc      = prefs.getBool("i2sAgc", false);
-  g_settings.gainTrim       = prefs.getFloat("gainTrim", 1.0f);
-  g_settings.fadeSpeedMs    = prefs.getUShort("fadeMs", 280);
-  g_settings.barIdleDot     = prefs.getBool("barIdle", true);
-  g_settings.screenFlip180  = prefs.getBool("flip180", false);
+  g_settings.gainTrim       = prefs.getFloat("gainTrim", OPT_DEF_GAIN_TRIM);
+  g_settings.fadeSpeedMs    = prefs.getUShort("fadeMs", OPT_DEF_FADE_MS);
+  g_settings.barIdleDot     = prefs.getBool("barIdle", OPT_DEF_BAR_IDLE);
+  g_settings.screenFlip180  = prefs.getBool("flip180", OPT_DEF_FLIP_180);
   prefs.end();
 }
+
 
 void saveSettings() {
   prefs.begin("noanylag_vu", false);

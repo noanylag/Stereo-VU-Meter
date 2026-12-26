@@ -55,6 +55,7 @@ button.sec{background:#3a6ea5}
 <div id="btnstat" style="margin-top:6px;font-size:12px;color:#aaa;text-align:center">Нажмите кнопку для проверки на дисплее</div>
 </div>
 
+
 <div class="card">
 <b>1. Настройки железа и входов</b>
 
@@ -146,12 +147,20 @@ button.sec{background:#3a6ea5}
   <div><label>Ширина острие</label><input type="number" step="0.05" id="tipHalfW"></div>
   <div><label>Цвет (RGB565 hex)</label><input type="text" id="needleColor" placeholder="0xA000"></div>
 </div>
+<div style="margin-top:10px;padding-top:8px;border-top:1px solid #333">
+  <label>Тест хода стрелки (без звука): <b id="testlbl" style="color:#58d68d">Выкл (живой звук)</b></label>
+  <div class="row">
+    <div style="flex:3"><input type="range" id="testpos" min="0" max="100" step="1" value="0" oninput="sendTestPos(this.value)"></div>
+    <div style="flex:1"><button style="background:#444;margin:0;padding:7px;font-size:12px" onclick="stopTestPos()">Авто</button></div>
+  </div>
+</div>
 <div class="row">
   <div><button class="sec" onclick="saveNeedleCfg()">Сохранить параметры</button></div>
   <div><button style="background:#555" onclick="resetNeedleCfg()">Сбросить</button></div>
 </div>
 <div id="cfgstat" style="margin-top:6px;font-size:12px;font-weight:bold;"></div>
 </div>
+
 
 <button onclick="saveAndReboot()">Сохранить всё и перезагрузить</button>
 
@@ -214,6 +223,19 @@ async function resetNeedleCfg(){
   st.style.color = '#f5b041'; st.innerText = await r.text();
   openCfg(curSkinPath);
 }
+let testTimer = null;
+function sendTestPos(val){
+  document.getElementById('testlbl').innerText = val + '%';
+  clearTimeout(testTimer);
+  testTimer = setTimeout(()=>{
+    fetch('/api/testneedle?val=' + val);
+  }, 30);
+}
+function stopTestPos(){
+  document.getElementById('testlbl').innerText = 'Выкл (живой звук)';
+  fetch('/api/testneedle?val=-1');
+}
+
 
 function updateGainLabel(){
   const pct = parseInt(document.getElementById('gain').value, 10);
@@ -372,8 +394,13 @@ void startWebSetupPortal() {
   delay(100);
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  WiFi.softAP("VU-Meter-Setup");
+  if (strlen(OPT_WIFI_AP_PASS) >= 8) {
+    WiFi.softAP(OPT_WIFI_AP_SSID, OPT_WIFI_AP_PASS);
+  } else {
+    WiFi.softAP(OPT_WIFI_AP_SSID);
+  }
   delay(100);
+
 
 
   g_display.fillScreen(0x0000);
@@ -387,8 +414,9 @@ void startWebSetupPortal() {
     gfx->println("Wi-Fi Setup:");
     gfx->setTextColor(0xFFFF);
     gfx->setCursor(20, 62);
-    gfx->println("VU-Meter-Setup");
+    gfx->println(OPT_WIFI_AP_SSID);
     gfx->setCursor(20, 92);
+
     gfx->println("192.168.4.1");
   }
   if (!LittleFS.begin(true)) {
@@ -673,9 +701,20 @@ void startWebSetupPortal() {
     ESP.restart();
   });
 
+  static float testNeedleVal = -1.0f; // < 0 = живой звук, 0.0..1.0 = ручной тест положения
+
+  server.on("/api/testneedle", HTTP_GET, []() {
+    if (server.hasArg("val")) {
+      const float v = server.arg("val").toFloat();
+      testNeedleVal = (v < 0.0f) ? -1.0f : constrain(v / 100.0f, 0.0f, 1.0f);
+    }
+    server.send(200, "text/plain", "OK");
+  });
+
   const char* headerKeys[] = {"X-Target-Dir"};
   server.collectHeaders(headerKeys, 1);
   server.begin();
+
 
     // Ждём отпускания кнопки входа перед опросом выхода
     while (digitalRead(PIN_BTN_WIFI) == LOW) {
@@ -696,6 +735,7 @@ void startWebSetupPortal() {
         if (btnLowStart == 0) btnLowStart = millis();
         else if (millis() - btnLowStart >= 50) {
           while (digitalRead(PIN_BTN_WIFI) == LOW) delay(10); // Ждём отпускания
+          testNeedleVal = -1.0f;
           server.stop();
           WiFi.softAPdisconnect(true);
           WiFi.mode(WIFI_OFF);
@@ -714,10 +754,15 @@ void startWebSetupPortal() {
       }
 
       // Не нагружаем SPI отрисовкой, пока идёт загрузка файла по Wi-Fi
-      if (clientConnected && !uploadFile && (millis() - lastPreviewMs >= 80)) {
+      if (clientConnected && !uploadFile && (millis() - lastPreviewMs >= 50)) {
         lastPreviewMs = millis();
-        g_renderer.render(g_audio.levelL(), g_audio.levelR(), g_audio.peakL(), g_audio.peakR());
+        if (testNeedleVal >= 0.0f) {
+          g_renderer.render(testNeedleVal, testNeedleVal, testNeedleVal, testNeedleVal);
+        } else {
+          g_renderer.render(g_audio.levelL(), g_audio.levelR(), g_audio.peakL(), g_audio.peakR());
+        }
       }
       delay(2);
     }
 }
+

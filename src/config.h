@@ -1,37 +1,33 @@
 #pragma once
 #include <Arduino.h>
+#include "myoptions.h"
 
-// ============================================================================
-// РАСПИНОВКА ESP32-S3-ZERO (совместима с вашей разводкой дисплея yoRadio)
-// ============================================================================
 // Дисплеи (общая шина SPI)
-constexpr int PIN_SPI_MOSI = 9;   // SDA
-constexpr int PIN_SPI_SCLK = 8;   // SCL
-constexpr int PIN_TFT_DC   = 11;  // DC
-constexpr int PIN_TFT_RST  = 10;  // RES
-constexpr int PIN_CS_LEFT  = 12;  // CS (левый GC9A01A или единственный NV3007)
-constexpr int PIN_CS_RIGHT = 14;  // CS правого GC9A01A
-constexpr int PIN_TFT_BL   = 13;  // BL (ШИМ подсветки)
+constexpr int PIN_SPI_MOSI = OPT_SPI_MOSI;
+constexpr int PIN_SPI_SCLK = OPT_SPI_SCLK;
+constexpr int PIN_TFT_DC   = OPT_TFT_DC;
+constexpr int PIN_TFT_RST  = OPT_TFT_RST;
+constexpr int PIN_CS_LEFT  = OPT_CS_LEFT;
+constexpr int PIN_CS_RIGHT = OPT_CS_RIGHT;
+constexpr int PIN_TFT_BL   = OPT_TFT_BL;
+
+// Аудиовходы и I2S
+constexpr int PIN_AUDIO_L  = OPT_AUDIO_L;
+constexpr int PIN_AUDIO_R  = OPT_AUDIO_R;
+constexpr int PIN_I2S_BCK  = OPT_I2S_BCK;
+constexpr int PIN_I2S_WS   = OPT_I2S_WS;
+constexpr int PIN_I2S_DIN  = OPT_I2S_DIN;
 
 // Внешнее управление (от усилителя / контроллера)
-constexpr int PIN_EXT_DIM  = 3;   // Внешний диммер яркости (0..3.3 В или День/Ночь)
-constexpr int PIN_EXT_STBY = 7;   // Внешний сигнал Standby / Mute
-
-
-// Аналоговый аудиовход (ADC1)
-#define PIN_AUDIO_L      1
-#define PIN_AUDIO_R      2
-
-// Цифровой аудиовход (I2S Slave / Sniffer)
-#define PIN_I2S_BCK     15
-#define PIN_I2S_WS      16
-#define PIN_I2S_DIN     17
+constexpr int PIN_EXT_DIM  = OPT_EXT_DIM;
+constexpr int PIN_EXT_STBY = OPT_EXT_STBY;
 
 // Кнопки управления (замыкание на GND)
-#define PIN_BTN_MODE     4   // Стрелки <-> Дорожки (удержание на старте: тип экрана)
-#define PIN_BTN_SKIN     5   // Перебор скинов
-#define PIN_BTN_SENS     6   // Вход/Чувствительность (удержание: яркость)
-#define PIN_BTN_WIFI    18   // Отдельная кнопка входа в Wi-Fi Setup (на старте или удержание 1.5 с)
+#define PIN_BTN_MODE  OPT_BTN_MODE
+#define PIN_BTN_SKIN  OPT_BTN_SKIN
+#define PIN_BTN_SENS  OPT_BTN_SENS
+#define PIN_BTN_WIFI  OPT_BTN_WIFI
+
 
 
 // Внешнее управление от усилителя / Arduino

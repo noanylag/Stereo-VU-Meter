@@ -213,8 +213,8 @@ void AudioInput::update() {
     else _readAdcStereo(rmsL, rmsR);
   }
 
-  // Подавление собственного шума АЦП в тишине (чтобы АРУ не задирала шумовую полку)
-  const float noiseFloor = (_mode == IN_I2S_DIG) ? 0.0005f : 0.0065f;
+  // Подавление собственного шума АЦП в тишине (задаётся в myoptions.h)
+  const float noiseFloor = (_mode == IN_I2S_DIG) ? 0.0005f : OPT_ADC_NOISE_FLOOR;
   if (rmsL < noiseFloor) rmsL = 0.0f;
   if (rmsR < noiseFloor) rmsR = 0.0f;
 
@@ -228,15 +228,15 @@ void AudioInput::update() {
     } else {
       _agcPeak = max(0.025f, _agcPeak - 0.04f * dt);
     }
-    activeGain = constrain(0.88f / _agcPeak, 0.5f, 32.0f);
-
+    activeGain = constrain(0.88f / _agcPeak, 0.5f, OPT_AGC_MAX_GAIN);
   } else if (_mode == IN_ADC_LINE) {
-    activeGain = 6.5f;
+    activeGain = OPT_LINE_GAIN;
   } else if (_mode == IN_ADC_SPK) {
-    activeGain = 1.5f;
+    activeGain = OPT_SPK_GAIN;
   } else {
     activeGain = 1.414f;
   }
+
 
   target[0] = constrain(rmsL * activeGain, 0.0f, 1.0f);
   target[1] = constrain(rmsR * activeGain, 0.0f, 1.0f);
@@ -301,8 +301,9 @@ void AudioInput::_computeSpectrum(float dt, uint32_t now, float inputGain) {
        // Учитываем активное усиление входа (АРУ/LINE/SPK/I2S) + компенсацию распределения по 28 полосам (3.8f)
       // Сбалансированный масштаб спектра (1.65f) и линейность (0.80f) без «потолка»
       const float tilt = 1.0f + (b * 0.045f);
-      const float scaledMag = maxMag * inputGain * trim * 1.65f * tilt;
+      const float scaledMag = maxMag * inputGain * trim * OPT_SPEC_SCALE * tilt;
       float target = _forceZero ? 0.0f : constrain(powf(scaledMag, 0.80f), 0.0f, 1.0f);
+
 
 
       const float coeff = (target >= _specVal[ch][b]) ? att : rel;
